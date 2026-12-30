@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install.sh — one-line installer for Ichor.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Collide/ichor/master/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Collide/ichor/main/install.sh | sh
 #
 # What it does (nothing else, no sudo by default):
 #   1. picks the binary: ./dist/ichor-ircd in a source checkout, otherwise the
@@ -79,4 +79,4 @@ say "  make lab-up            # from a checkout: ircd + web client in seconds"
 say "  # real deployment: bind 6667 (plaintext) or 6697 (TLS terminated in front)"
 say "  # run it as a service: systemd unit with ExecStart adjusted for your install"
 say ""
-say "docs: https://github.com/$REPO/blob/master/README.md"
+say "docs: https://github.com/$REPO/blob/main/README.md"

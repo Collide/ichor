@@ -1,0 +1,151 @@
+namespace ircv32
+
+// Tests del core de protocolo: casos RFC/IRCv3.2 de mano + property tests
+// con generación aleatoria (Blood Tape). Regla: parse NUNCA trapa — o
+// devuelve Msg o falla limpio con ParseError; format es idempotente.
+
+fn err_of(line: str) -> Option<ParseError> {
+    try {
+        let _ = parse(line)?
+        .None
+    } catch {
+        e => .Some(e)
+    }
+}
+
+// Si parse es exitoso, format→parse→format debe ser idempotente.
+// Si parse falla limpio, también cuenta como true (no trapeó).
+fn roundtrips(line: str) -> bool {
+    let r1: Result<Msg, ParseError> = try { parse(line)? }
+    if !r1.is_ok() {
+        return true
+    }
+    let .Some(m) = r1.ok() else { return false }
+    let f1: str = format(m)
+    let r2: Result<Msg, ParseError> = try { parse(f1)? }
+    if !r2.is_ok() {
+        return false
+    }
+    let .Some(m2) = r2.ok() else { return false }
+    f1 == format(m2)
+}
+
+fn garbage(mut t: std.Tape, move out: str, n: u64) -> str {
+    let charset: Vec<str> = ["a", "B", "7", " ", ":", ";", "@", "=", "\\", "\r", "\n", "é", "PRIVMSG", "#c", "", "!"]
+    let i: u64 = 0
+    while i < n {
+        out.push(charset[t.pick(charset.len())])
+        i += 1
+    }
+    out
+}
+
+// ── Casos concretos ──────────────────────────────────────────────────────
+
+test "parse: PING simple" {
+    let m: Msg = parse("PING :xyz123")?
+    assert m.command == "PING"
+    assert m.prefix.is_none()
+    assert m.tags.len() == 0
+    assert m.params.len() == 1
+    assert m.params[0] == "xyz123"
+}
+
+test "parse: mensaje completo IRCv3.2 con tags" {
+    let line: str = "@time=2026-12-30T03:00:00.000Z;+draft/echo=message;account :nick!user@host PRIVMSG #canal :hola mundo"
+    let m: Msg = parse(line)?
+    assert m.tags.len() == 3
+    assert m.tags[0].key == "time"
+    assert m.tags[0].value == .Some("2026-12-30T03:00:00.000Z")
+    assert m.tags[1].key == "+draft/echo"
+    assert m.tags[1].value == .Some("message")
+    assert m.tags[2].key == "account"
+    assert m.tags[2].value.is_none()
+    assert m.prefix == .Some("nick!user@host")
+    assert m.command == "PRIVMSG"
+    assert m.params.len() == 2
+    assert m.params[0] == "#canal"
+    assert m.params[1] == "hola mundo"
+}
+
+test "parse: escapes de valor de tag" {
+    let m: Msg = parse("@a=hola\\sworld\\:x;b=c\\\\d PRIVMSG #c :x")?
+    assert m.tags[0].value == .Some("hola world;x")
+    assert m.tags[1].value == .Some("c\\d")
+}
+
+test "parse: numericos, prefijo de servidor y middle params" {
+    let m: Msg = parse(":irc.example.net 353 me = #canal :nick1 nick2")?
+    assert m.prefix == .Some("irc.example.net")
+    assert m.command == "353"
+    assert m.params.len() == 4
+    assert m.params[0] == "me"
+    assert m.params[1] == "="
+    assert m.params[2] == "#canal"
+    assert m.params[3] == "nick1 nick2"
+}
+
+test "parse: CRLF y espacios iniciales se toleran" {
+    let m: Msg = parse("  JOIN #canal\r\n")?
+    assert m.command == "JOIN"
+    assert m.params[0] == "#canal"
+}
+
+test "parse: errores limpios, nunca trampas" {
+    assert err_of("") == .Some(ParseError.Empty)
+    assert err_of("   ") == .Some(ParseError.Empty)
+    assert err_of("@onlytags") == .Some(ParseError.NoCommand)
+    assert err_of(":prefixonly") == .Some(ParseError.NoCommand)
+    assert err_of(": x CMD") == .Some(ParseError.BadPrefix)
+    assert err_of("FOO$$BAR x") == .Some(ParseError.BadCommand)
+    assert err_of("12 x") == .Some(ParseError.BadCommand)
+    assert err_of("PRIVMSG a b c d e f g h i j k l m n o p q") == .Some(ParseError.TooManyParams)
+    assert err_of("@=v PING x") == .Some(ParseError.BadTag)
+}
+
+test "format: canonico y roundtrip exacto" {
+    let m: Msg = parse("@k=v :n!u@h PRIVMSG #c :hola mundo")?
+    let f: str = format(m)
+    assert f == "@k=v :n!u@h PRIVMSG #c :hola mundo"
+    assert roundtrips(f)
+}
+
+test "format: trailing vacio sobrevive el roundtrip" {
+    let m: Msg = parse("PRIVMSG #c :")?
+    assert m.params.len() == 2
+    assert m.params[0] == "#c"
+    assert m.params[1] == ""
+    assert roundtrips("PRIVMSG #c :")
+}
+
+test "format: middle params sin colon van sin colon" {
+    let m: Msg = parse(":server 353 me = #c :nicks")?
+    let f: str = format(m)
+    assert f == ":server 353 me = #c :nicks"
+    assert roundtrips(f)
+}
+
+// ── Property tests (Blood Tape) ──────────────────────────────────────────
+
+test "fuzz: parse total + format idempotente con delimitadores" (seed: u64, mut random: std.Tape) {
+    assert roundtrips(garbage(mut random, "", 40))
+}
+
+test "fuzz: comando valido + tail basura (llega a params/tags)" (seed: u64, mut random: std.Tape) {
+    let cmds: Vec<str> = ["PRIVMSG", "PING", "JOIN", "NOTICE", "331", "CAP", "AUTHENTICATE"]
+    let line: str = ""
+    if random.bool() {
+        line.push("@")
+        line = garbage(mut random, move line, 12)
+        line.push(" ")
+    }
+    line.push(cmds[random.pick(cmds.len())])
+    line.push(" ")
+    line = garbage(mut random, move line, 40)
+    assert roundtrips(line)
+}
+
+test "fuzz: bytes utf8 arbitrarios nunca trapan el parser" (seed: u64, mut random: std.Tape) {
+    assert roundtrips(random.utf8(48))
+    assert roundtrips(random.ascii(48))
+}

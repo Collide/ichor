@@ -1,13 +1,12 @@
 namespace ircv32
 
-pub fn greet() -> str {
-    "hello from ircv32\n"
-}
+// Demo funcional: parsea una línea IRCv3.2 real y emite la forma canónica.
+// Es el ejemplo que corre en el README (requisito de blood.so) y cablea
+// parse/format al entry point (gate lint unwired_export).
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
-}
-
-test "greets" {
-    assert greet() == "hello from ircv32\n"
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, ParseError } {
+    let demo: str = "@time=2026-12-30T04:00:00.000Z :ada!ada@blood-lang.org PRIVMSG #bloodline :first IRCv3.2 message in Blood"
+    let m: Msg = parse(demo)?
+    let canon: str = format(m)
+    std.sys.Stdio.write_out("ircv32 · first IRCv3.2 implementation in Blood\n  in:  $demo\n  out: $canon\n  tags: ${m.tags.len()} · params: ${m.params.len()}\n")?
 }

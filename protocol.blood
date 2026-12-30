@@ -1,0 +1,309 @@
+namespace ircv32
+
+// Core del protocolo IRC (RFC 1459/2812 + IRCv3.2 message-tags).
+// Diseño: funciones puras — el parser y el serializer no tocan red, reloj ni
+// fs, así todo el state machine del ircd (M2) se testea sin sockets.
+// Línea del wire (CRLF fuera de alcance, lo agrega el framador):
+//   [@tag1=v;tag2] [:prefix] COMANDO [param]... [:trailing]
+
+// RFC 2812 §2.3.1: máximo 15 parámetros por mensaje (comando excluido).
+pub const MAX_PARAMS: u64 = 15
+
+@derive(Copy, Eq, Show)
+pub enum ParseError {
+    Empty
+    NoCommand
+    BadPrefix
+    BadCommand
+    BadTag
+    TooManyParams
+}
+
+@derive(Eq, Show)
+pub struct Tag {
+    pub key: str
+    pub value: Option<str>
+}
+
+@derive(Eq, Show)
+pub struct Msg {
+    pub tags: Vec<Tag>
+    pub prefix: Option<str>
+    pub command: str
+    pub params: Vec<str>
+}
+
+// ── Parsing ──────────────────────────────────────────────────────────────
+
+pub fn parse(line: str) -> Msg fails { ParseError } {
+    let s: str = strip_eol(line)
+    let b: Vec<u8> = std.bytes.of_str(s)
+    let tags: Vec<Tag> = Vec.new()
+    let prefix: Option<str> = .None
+    let command: str = ""
+    let params: Vec<str> = Vec.new()
+    let pos: u64 = skip_spaces(b, 0)
+    if pos >= b.len() {
+        fail .Empty
+    }
+    if b[pos] == 64u8 {
+        // @tags — el segmento de tags termina en el primer espacio.
+        let j: u64 = scan_space(b, pos)
+        if j >= b.len() {
+            fail .NoCommand
+        }
+        tags = parse_tags(s[pos + 1 .. j].clone())?
+        pos = skip_spaces(b, j)
+    }
+    if pos >= b.len() {
+        fail .NoCommand
+    }
+    if b[pos] == 58u8 {
+        // :prefix — nick!user@host | server. Vacío → error estricto.
+        let j: u64 = scan_space(b, pos)
+        if j <= pos + 1 {
+            fail .BadPrefix
+        }
+        prefix = .Some(s[pos + 1 .. j].clone())
+        pos = skip_spaces(b, j)
+    }
+    if pos >= b.len() {
+        fail .NoCommand
+    }
+    let j: u64 = scan_space(b, pos)
+    if !valid_command(b, pos, j) {
+        fail .BadCommand
+    }
+    command = s[pos .. j].clone()
+    pos = skip_spaces(b, j)
+    while pos < b.len() {
+        if params.len() >= MAX_PARAMS {
+            fail .TooManyParams
+        }
+        if b[pos] == 58u8 {
+            // Último parámetro: todo lo que sigue es trailing (literal).
+            params.push(s[pos + 1 .. b.len()].clone())
+            pos = b.len()
+        } else {
+            let e: u64 = scan_space(b, pos)
+            params.push(s[pos .. e].clone())
+            pos = skip_spaces(b, e)
+        }
+    }
+    Msg { tags, prefix, command, params }
+}
+
+// Quita los CR/LF finales de la línea (el framer de red los deja pasar).
+// No toca espacios internos: un trailing que termina en espacios se conserva.
+fn strip_eol(s: str) -> str {
+    let end: u64 = s.len()
+    while end > 0 {
+        let c: u8 = s.byte(end - 1)
+        if c == 13u8 || c == 10u8 {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    if end == s.len() {
+        s.clone()
+    } else {
+        s[0 .. end].clone()
+    }
+}
+
+fn skip_spaces(b: [u8], i: u64) -> u64 {
+    let j: u64 = i
+    while j < b.len() && b[j] == 32u8 {
+        j += 1
+    }
+    j
+}
+
+fn scan_space(b: [u8], i: u64) -> u64 {
+    let j: u64 = i
+    while j < b.len() && b[j] != 32u8 {
+        j += 1
+    }
+    j
+}
+
+// Comando estricto RFC 2812: 3 dígitos numérico, o solo letras.
+fn valid_command(b: [u8], from: u64, to: u64) -> bool {
+    if to <= from {
+        return false
+    }
+    let numeric: bool = b[from] >= 48u8 && b[from] <= 57u8
+    let i: u64 = from
+    while i < to {
+        let c: u8 = b[i]
+        let alpha: bool = (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+        let digit: bool = c >= 48u8 && c <= 57u8
+        if numeric {
+            if !digit {
+                return false
+            }
+        } else if !alpha {
+            return false
+        }
+        i += 1
+    }
+    if numeric {
+        to - from == 3
+    } else {
+        true
+    }
+}
+
+// Segmento de tags sin la '@' inicial: clave(=valor)? separadas por ';'IRCv3.2:
+// `clave` sin '=' → valor None (no confundir con `clave=` → Some("")).
+fn parse_tags(seg: str) -> Vec<Tag> fails { ParseError } {
+    let out: Vec<Tag> = Vec.new()
+    let parts: Vec<str> = seg.split(";")
+    let k: u64 = 0
+    while k < parts.len() {
+        let p: str = parts[k].clone()
+        if p.len() > 0 {
+            let e: u64 = p.find("=") ?? p.len()
+            if e >= p.len() {
+                out.push(Tag { key: p, value: .None })
+            } else {
+                if e == 0 {
+                    fail .BadTag
+                }
+                let key: str = p[0 .. e].clone()
+                let val: str = unescape(p[e + 1 .. p.len()])
+                out.push(Tag { key, value: .Some(val) })
+            }
+        }
+        k += 1
+    }
+    out
+}
+
+// Escapes IRCv3.2 del valor: \s \: \r \n \\. Cualquier otra secuencia se
+// toma como el carácter literal (backslash dropeado); un '\' final se
+// conserva literal. Nunca trapa: solo corta en bytes ascii.
+fn unescape(v: str) -> str {
+    let out: str = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    let n: u64 = v.len()
+    while i < n {
+        if v.byte(i) == 92u8 {
+            if i > start {
+                out.push(v[start .. i])
+            }
+            if i + 1 >= n {
+                out.push("\\")
+                start = n
+                i = n
+            } else {
+                let c: u8 = v.byte(i + 1)
+                if c == 115u8 {
+                    out.push(" ")
+                } else if c == 58u8 {
+                    out.push(";")
+                } else if c == 114u8 {
+                    out.push("\r")
+                } else if c == 110u8 {
+                    out.push("\n")
+                } else if c == 92u8 {
+                    out.push("\\")
+                } else if c >= 128u8 {
+                    // Escape con byte no-ascii: conservar el '\' y copiar el
+                    // carácter como parte del run (evita cortar un multibyte).
+                    out.push("\\")
+                    i += 1
+                    start = i
+                } else {
+                    out.push(v[i + 1 .. i + 2])
+                }
+                i += 2
+                start = i
+            }
+        } else {
+            i += 1
+        }
+    }
+    if start < n {
+        out.push(v[start .. n])
+    }
+    out
+}
+
+// ── Serialización ────────────────────────────────────────────────────────
+
+// Canonico: tags → prefix → comando → middle params → trailing con ':'.
+// El último parámetro SIEMPRE lleva ':' (roundtrip exacto incluso con
+// espacios/vacíos); los middle asumen espacio libre (garantía del parser).
+pub fn format(m: Msg) -> str {
+    let out: str = ""
+    if m.tags.len() > 0 {
+        out.push("@")
+        let t: u64 = 0
+        while t < m.tags.len() {
+            if t > 0 {
+                out.push(";")
+            }
+            out.push(m.tags[t].key)
+            if m.tags[t].value is .Some(v) {
+                out.push("=")
+                out.push(escape_value(v))
+            }
+            t += 1
+        }
+        out.push(" ")
+    }
+    if m.prefix is .Some(p) {
+        out.push(":")
+        out.push(p)
+        out.push(" ")
+    }
+    out.push(m.command)
+    let i: u64 = 0
+    while i < m.params.len() {
+        out.push(" ")
+        if i + 1 == m.params.len() {
+            out.push(":")
+        }
+        out.push(m.params[i])
+        i += 1
+    }
+    out
+}
+
+// Inverso de unescape: ' ' \; \r \n \. Solo corta en bytes ascii.
+fn escape_value(v: str) -> str {
+    let out: str = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    let n: u64 = v.len()
+    while i < n {
+        let c: u8 = v.byte(i)
+        if c == 32u8 || c == 59u8 || c == 92u8 || c == 13u8 || c == 10u8 {
+            if i > start {
+                out.push(v[start .. i])
+            }
+            if c == 32u8 {
+                out.push("\\s")
+            } else if c == 59u8 {
+                out.push("\\:")
+            } else if c == 92u8 {
+                out.push("\\\\")
+            } else if c == 13u8 {
+                out.push("\\r")
+            } else {
+                out.push("\\n")
+            }
+            i += 1
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    if start < n {
+        out.push(v[start .. n])
+    }
+    out
+}

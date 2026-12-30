@@ -99,7 +99,8 @@ measured because hostile input is what breaks C ircds.
 - **Property testing found a bug crash-fuzzing cannot see:** a framing
   non-idempotence (raw `\r` inside a parameter) — found by the automated
   benchmark run in <1 s of CPU, fixed with a strict `RawEol` reject
-  (RFC 2812). Story: [`benchmarks/POC-RAWEOL.md`](benchmarks/POC-RAWEOL.md).
+  (RFC 2812) — the story behind that fix is written up in our internal
+  case notes; what matters here is that the gate now runs clean.
 
 ## Capacity — projection from the measurements ⚠️
 
@@ -147,7 +148,7 @@ TheLounge, Halloy and Obby actually send. We only claim what we test.
 | `irc_ops_tests.blood` · `irc_*_tests.blood` · `testkit_tests.blood` | protocol test suite (107 tests) |
 | [`PROTOCOL-COVERAGE.md`](PROTOCOL-COVERAGE.md) | what we promise ↔ the test that proves it (regenerate: `make coverage`) |
 | [`IRCV3-COMPAT.md`](IRCV3-COMPAT.md) | spec status + what TheLounge/Halloy/Obby need + gap list |
-| [`benchmarks/ledger.jsonl`](benchmarks/ledger.jsonl) · [`benchmarks/POC-RAWEOL.md`](benchmarks/POC-RAWEOL.md) · [`CHANGELOG.md`](CHANGELOG.md) | raw benchmark rows, the case study, and what changed |
+| [`benchmarks/ledger.jsonl`](benchmarks/ledger.jsonl) · [`CHANGELOG.md`](CHANGELOG.md) | raw benchmark rows (one JSON per run), and what changed |
 
 ## License
 

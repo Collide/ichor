@@ -105,7 +105,7 @@ fn serve_conn(move cfd: std.os.Fd, id: u64) needs { std.tasks.Tasks, std.os.Libc
 pub fn run_ircd() needs { std.tasks.Tasks, std.os.Libc, std.sys.Stdio } fails { std.os.Errno } {
     let listener: std.os.Fd = std.os.tcp_listen(0, PORT, 32)?
     defer std.os.close_quiet(move listener)
-    std.sys.Stdio.eprintln("bloodline-ircd escuchando en 0.0.0.0:$PORT · IRCv3.2 experimental (Blood)")
+    std.sys.Stdio.eprintln("ichor-ircd escuchando en 0.0.0.0:$PORT · IRCv3.2 experimental (Blood)")
     let next_id: u64 = 1
     loop {
         let cfd: std.os.Fd = std.os.accept_nonblocking(listener)?

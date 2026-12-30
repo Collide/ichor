@@ -42,15 +42,15 @@ send("PING :lag123")
 pong = recv_all(1.5)
 assert any(l.startswith("PONG") and "lag123" in l for l in pong), f"sin PONG: {pong}"
 
-print("== 3. JOIN #bloodline ==")
-send("JOIN #bloodline")
+print("== 3. JOIN #ichor ==")
+send("JOIN #ichor")
 jo = recv_all(1.5)
 assert any("JOIN" in l for l in jo), f"sin JOIN: {jo}"
 assert any(" 353 " in l for l in jo), "sin 353"
 assert any(" 366 " in l for l in jo), "sin 366"
 
 print("== 4. PRIVMSG sin echo-message (no debe eco) ==")
-send("PRIVMSG #bloodline :hola sin eco")
+send("PRIVMSG #ichor :hola sin eco")
 noeco = recv_all(1.0)
 assert not any("hola sin eco" in l for l in noeco), f"eco inesperado: {noeco}"
 
@@ -58,7 +58,7 @@ print("== 5. CAP REQ echo-message + PRIVMSG con eco ==")
 send("CAP REQ :echo-message")
 ack = recv_all(1.0)
 assert any("ACK" in l and "echo-message" in l for l in ack), f"sin ACK: {ack}"
-send("PRIVMSG #bloodline :hola con eco")
+send("PRIVMSG #ichor :hola con eco")
 eco = recv_all(1.5)
 assert any("hola con eco" in l for l in eco), f"sin eco: {eco}"
 

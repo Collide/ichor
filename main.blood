@@ -19,7 +19,7 @@ pub fn main() fails { std.sys.IoError, std.os.Errno, ParseError } {
             run_corpus(args[0])?
             return
         }
-        let demo: str = "@time=2026-12-30T04:00:00.000Z :ada!ada@blood-lang.org PRIVMSG #bloodline :first IRCv3.2 message in Blood"
+        let demo: str = "@time=2026-12-30T04:00:00.000Z :ada!ada@blood-lang.org PRIVMSG #ichor :first IRCv3.2 message in Blood"
         let m: Msg = parse(demo)?
         let canon: str = format(m)
         std.sys.Stdio.write_out("ircv32 · first IRCv3.2 implementation in Blood\n  in:  $demo\n  out: $canon\n  tags: ${m.tags.len()} · params: ${m.params.len()}\n")?

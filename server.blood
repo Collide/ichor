@@ -5,7 +5,7 @@ namespace ircv32
 // M2a: sin estado compartido entre conexiones (limitación documentada:
 // nicks duplicados entre clientes y sin broadcast — ver BLOODLINE-016 M2b).
 
-pub const SERVER_NAME: str = "bloodline"
+pub const SERVER_NAME: str = "ichor"
 pub const SERVER_VERSION: str = "0.1.0"
 
 pub struct Client {
@@ -95,11 +95,11 @@ fn try_register(mut cl: Client) -> Vec<str> {
     }
     cl.registered = true
     let m: str = mask(cl)
-    out.push(nr("001", cl.nick, "Welcome to the Bloodline IRC network $m"))
+    out.push(nr("001", cl.nick, "Welcome to the Ichor IRC network $m"))
     out.push(nr("002", cl.nick, "Your host is $SERVER_NAME, version $SERVER_VERSION"))
     out.push(nr("003", cl.nick, "This server was written in Blood (ircv32)"))
     out.push(":$SERVER_NAME 004 ${cl.nick} $SERVER_NAME $SERVER_VERSION o o")
-    out.push(":$SERVER_NAME 005 ${cl.nick} AUTHMSG=0 CHANTYPES=# PREFIX=(ov)@+ NETWORK=Bloodline CASEMAPPING=ascii MSGTAGS :are supported by this server")
+    out.push(":$SERVER_NAME 005 ${cl.nick} AUTHMSG=0 CHANTYPES=# PREFIX=(ov)@+ NETWORK=Ichor CASEMAPPING=ascii MSGTAGS :are supported by this server")
     out.push(nr("375", cl.nick, "- $SERVER_NAME Message of the day -"))
     out.push(nr("372", cl.nick, "- $SERVER_NAME · ircd experimental escrito en Blood (protocolo IRCv3.2)"))
     out.push(nr("376", cl.nick, "End of /MOTD command."))
@@ -261,7 +261,7 @@ pub fn Client.dispatch(mut cl: Client, m: Msg) -> Vec<str> {
 
     if cmd == "list" {
         out.push(":$SERVER_NAME 321 ${cl.nick} Channel :Users  Name")
-        out.push(":$SERVER_NAME 322 ${cl.nick} #bloodline 1 :Bloodline test channel")
+        out.push(":$SERVER_NAME 322 ${cl.nick} #ichor 1 :Bloodline test channel")
         out.push(":$SERVER_NAME 323 ${cl.nick} :End of /LIST command.")
         return out
     }
@@ -348,20 +348,20 @@ test "ircd: echo-message solo con cap activo" {
     let _ = cl.feed("USER ada 0 * :Ada")?
     assert cl.registered
     // sin cap echo-message → sin salida
-    let o3: Vec<str> = cl.feed("PRIVMSG #bloodline :hola")?
+    let o3: Vec<str> = cl.feed("PRIVMSG #ichor :hola")?
     assert o3.len() == 0
     // activo el cap → eco
     let _ = cl.feed("CAP REQ :echo-message")?
-    let o5: Vec<str> = cl.feed("PRIVMSG #bloodline :hola")?
+    let o5: Vec<str> = cl.feed("PRIVMSG #ichor :hola")?
     assert o5.len() == 1
-    assert o5[0].contains("PRIVMSG #bloodline :hola")
+    assert o5[0].contains("PRIVMSG #ichor :hola")
 }
 
 test "ircd: JOIN produce JOIN+331+353+366" {
     let cl: Client = client_new(1)
     let _ = cl.feed("NICK ada")?
     let _ = cl.feed("USER ada 0 * :Ada")?
-    let o3: Vec<str> = cl.feed("JOIN #bloodline")?
+    let o3: Vec<str> = cl.feed("JOIN #ichor")?
     assert o3.len() == 4
     assert o3[0].contains("JOIN")
     assert o3[1].contains("331")

@@ -1,4 +1,4 @@
-# Bloodline — IRC, reborn in Blood.
+# Ichor — IRC, reborn in Blood.
 
 **The first IRCv3.2 implementation in Blood.** A strict IRC protocol core
 plus a minimal native IRC server, written in 100% Blood — no C, no external
@@ -33,16 +33,16 @@ registration, CAP negotiation, JOIN, PRIVMSG, WHOIS.
 >> NICK ada
 >> USER ada 0 * :Ada Lovelace
 >> CAP END
-<< :bloodline 001 ada :Welcome to the Bloodline IRC network ada!ada@bloodline
-<< :bloodline 005 ada NETWORK=Bloodline ... :are supported by this server
->> JOIN #bloodline
-<< :ada!ada@bloodline JOIN :#bloodline
-<< :bloodline 353 ada = #bloodline :ada
-<< :bloodline 366 #bloodline :End of /NAMES list.
+<< :bloodline 001 ada :Welcome to the Ichor IRC network ada!ada@bloodline
+<< :bloodline 005 ada NETWORK=Ichor ... :are supported by this server
+>> JOIN #ichor
+<< :ada!ada@bloodline JOIN :#ichor
+<< :bloodline 353 ada = #ichor :ada
+<< :bloodline 366 #ichor :End of /NAMES list.
 >> CAP REQ :echo-message
 << CAP * ACK :echo-message
->> PRIVMSG #bloodline :hola con eco
-<< :ada!ada@bloodline PRIVMSG #bloodline :hola con eco
+>> PRIVMSG #ichor :hola con eco
+<< :ada!ada@bloodline PRIVMSG #ichor :hola con eco
 ```
 
 ## Numbers (median, this machine — full data in `benchmarks/ledger.jsonl`)

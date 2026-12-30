@@ -101,6 +101,10 @@ test "parse: errores limpios, nunca trampas" {
     assert err_of("12 x") == .Some(ParseError.BadCommand)
     assert err_of("PRIVMSG a b c d e f g h i j k l m n o p q") == .Some(ParseError.TooManyParams)
     assert err_of("@=v PING x") == .Some(ParseError.BadTag)
+    assert err_of("PRIVMSG a\rb") == .Some(ParseError.RawEol)
+    assert err_of("@k=x\ny PING") == .Some(ParseError.RawEol)
+    // CR/LF solo como fin de línea (framing) se tolera:
+    assert parse("PING :x\r\n")?.command == "PING"
 }
 
 test "format: canonico y roundtrip exacto" {

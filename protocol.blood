@@ -17,6 +17,7 @@ pub enum ParseError {
     BadCommand
     BadTag
     TooManyParams
+    RawEol
 }
 
 @derive(Eq, Show)
@@ -38,6 +39,17 @@ pub struct Msg {
 pub fn parse(line: str) -> Msg fails { ParseError } {
     let s: str = strip_eol(line)
     let b: Vec<u8> = std.bytes.of_str(s)
+    // RFC 2812 / message-tags: CR y LF no pueden aparecer sin escapar en el
+    // contenido de un mensaje (el framer los consume como fin de línea).
+    // Rechazarlos acá garantiza que format() emita líneas siempre reparseables.
+    let q: u64 = 0
+    while q < b.len() {
+        let c: u8 = b[q]
+        if c == 13u8 || c == 10u8 {
+            fail .RawEol
+        }
+        q += 1
+    }
     let tags: Vec<Tag> = Vec.new()
     let prefix: Option<str> = .None
     let command: str = ""

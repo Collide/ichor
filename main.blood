@@ -1,12 +1,109 @@
 namespace ircv32
 
-// Demo funcional: parsea una línea IRCv3.2 real y emite la forma canónica.
-// Es el ejemplo que corre en el README (requisito de blood.so) y cablea
-// parse/format al entry point (gate lint unwired_export).
+// Demo funcional + runner de corpus.
+//   `blood run`                      → ejemplo del README (requisito blood.so)
+//   `blood run -- <archivo>`         → parsea cada línea del corpus y cuenta
+//     ok / fallo limpio / no-utf8 (nunca trapa: es el gate BL-B4)
+// El corpus por defecto en benchmarks es el libFuzzer de UnrealIRCd
+// (irc/laboratory/harness/seeds): mismos inputs hostiles que buscan crashes
+// en el ircd de C → nuestro parser los absorbe o los rechaza limpio.
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, ParseError } {
-    let demo: str = "@time=2026-12-30T04:00:00.000Z :ada!ada@blood-lang.org PRIVMSG #bloodline :first IRCv3.2 message in Blood"
-    let m: Msg = parse(demo)?
-    let canon: str = format(m)
-    std.sys.Stdio.write_out("ircv32 · first IRCv3.2 implementation in Blood\n  in:  $demo\n  out: $canon\n  tags: ${m.tags.len()} · params: ${m.params.len()}\n")?
+pub fn main() fails { std.sys.IoError, ParseError } {
+    provide { std.sys.Host } {
+        let args: Vec<str> = std.os.args()
+        if args.len() > 0 {
+            run_corpus(args[0])?
+            return
+        }
+        let demo: str = "@time=2026-12-30T04:00:00.000Z :ada!ada@blood-lang.org PRIVMSG #bloodline :first IRCv3.2 message in Blood"
+        let m: Msg = parse(demo)?
+        let canon: str = format(m)
+        std.sys.Stdio.write_out("ircv32 · first IRCv3.2 implementation in Blood\n  in:  $demo\n  out: $canon\n  tags: ${m.tags.len()} · params: ${m.params.len()}\n")?
+    }
+}
+
+// Corre un archivo de corpus: una línea = un caso. Las líneas que no son
+// UTF-8 válido se cuentan aparte (el parser opera sobre str; en M2 el
+// framer de bytes cubrirá ese tramo).
+fn run_corpus(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let data: Vec<u8> = load_corpus(path)?
+    let total: u64 = 0
+    let ok: u64 = 0
+    let rejected: u64 = 0
+    let non_utf8: u64 = 0
+    let start: u64 = 0
+    loop (i: u64 = 0) {
+        let at_end: bool = i >= data.len()
+        if at_end || data[i] == 10u8 {
+            if i > start {
+                total += 1
+                let line: Option<str> = as_str(data.slice(start, i))
+                if line is .Some(s) {
+                    let r: Result<Msg, ParseError> = try { parse(s)? }
+                    if r.is_ok() {
+                        ok += 1
+                    } else {
+                        rejected += 1
+                    }
+                } else {
+                    non_utf8 += 1
+                }
+            }
+            start = i + 1
+        }
+        if at_end {
+            break
+        }
+        continue(i + 1)
+    }
+    std.sys.Stdio.write_out("corpus $path\n  lines=$total ok=$ok clean_fail=$rejected non_utf8=$non_utf8\n")?
+}
+
+fn as_str(chunk: Vec<u8>) -> Option<str> {
+    try {
+        let s: str = std.text.from_utf8(chunk)?
+        .Some(s)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+}
+
+// Carga un corpus: directorio (concatena cada archivo con \n) o archivo
+// simple. Las entradas ilegibles (subdirs, permisos) se saltan.
+fn load_corpus(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let listing: Option<Vec<std.sys.DirEntry>> = try_list(path)
+    if listing is .Some(ents) {
+        let out: Vec<u8> = Vec.new()
+        let i: u64 = 0
+        while i < ents.len() {
+            let child: str = std.path.join(path, ents[i].name.clone())
+            let part: Option<Vec<u8>> = try_read(child)
+            if part is .Some(bytes) {
+                out.append_copy(bytes)
+                out.push(10u8)
+            }
+            i += 1
+        }
+        out
+    } else {
+        std.sys.Fs.read(path)?
+    }
+}
+
+fn try_list(path: str) -> Option<Vec<std.sys.DirEntry>> needs { std.sys.Fs } {
+    try {
+        let ents: Vec<std.sys.DirEntry> = std.sys.Fs.list(path)?
+        .Some(ents)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+}
+
+fn try_read(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    try {
+        let b: Vec<u8> = std.sys.Fs.read(path)?
+        .Some(b)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
 }

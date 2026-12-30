@@ -21,7 +21,8 @@ benchmark loop.
 curl -fsSL https://blood-lang.org/install.sh | sh
 export PATH="$HOME/.blood/bin:$PATH"
 
-git clone https://github.com/Collide/ichor.git && cd ichor
+git clone https://git.btoven.net/Collide/ichor.git && cd ichor   # self-hosted origin
+# mirror: git clone https://github.com/Collide/ichor.git && cd ichor
 make gates        # check + test + lint — full suite in <2 s
 make demo         # parse → canonical roundtrip example
 make smoke-ircd   # E2E: boots the server, drives a raw client, asserts every reply
@@ -35,10 +36,13 @@ make health       # one-shot snapshot: gates + coverage + ledger + binary size
 clone, `make gates`, `make lab-up`.
 
 **Prebuilt binary (ships with the first release)** — binaries and a
-one-line installer will be attached to [GitHub
-Releases](https://github.com/Collide/ichor/releases):
+one-line installer are attached to [Releases](https://git.btoven.net/Collide/ichor/releases)
+([GitHub mirror](https://github.com/Collide/ichor/releases)):
 
 ```sh
+# self-hosted origin (needs a git.btoven.net account):
+curl -fsSL https://git.btoven.net/Collide/ichor/raw/branch/main/install.sh | sh
+# GitHub mirror (no account):
 curl -fsSL https://raw.githubusercontent.com/Collide/ichor/main/install.sh | sh
 ```
 

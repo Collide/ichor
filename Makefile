@@ -34,6 +34,28 @@ demo:
 
 ## smoke-ircd: E2E con cliente crudo contra el ircd (arranca y para el server)
 smoke-ircd:
-	@pkill -f "blood run -- ircd" 2>/dev/null || true
-	@blood run -- ircd & SRV=$$!; sleep 3; \
-	python3 scripts/smoke_ircd.py; RC=$$?; kill $$SRV 2>/dev/null; exit $$RC
+	@$(MAKE) -s ircd-bg
+	@python3 scripts/smoke_ircd.py; RC=$$?; $(MAKE) -s ircd-down; exit $$RC
+
+## lounge-up: instancia theLounge de prueba (L0KL bloodline-lounge, :34242)
+lounge-up:
+	systemctl --user start thelounge-bloodline
+
+## lounge-down: para la instancia de prueba
+lounge-down:
+	systemctl --user stop thelounge-bloodline
+
+## lounge-status: estado de la instancia de prueba
+lounge-status:
+	systemctl --user is-active thelounge-bloodline
+
+## ircd-bg: arranca el ircd en background (log /tmp/bloodline-ircd.log)
+ircd-bg:
+	systemctl --user start bloodline-ircd
+
+## ircd-down: para el ircd en background
+ircd-down:
+	systemctl --user stop bloodline-ircd
+
+## lab-up: ircd + theLounge arriba, listo para prueba manual (http://127.0.0.1:34242)
+lab-up: ircd-bg lounge-up

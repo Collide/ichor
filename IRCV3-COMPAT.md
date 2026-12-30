@@ -36,7 +36,7 @@ CAP LS: multi-prefix echo-message message-tags server-time
 | `001–005` + `375/372/376` MOTD | ✅ | Halloy blocks joins until `376`/`422` |
 | `353/366` after every JOIN · `352/315` for every `WHO` | ✅ | a missing `315` stalls TheLounge's WHO queue forever |
 | `311/313/317/318` WHOIS · `324/329` MODE · `321/322/323` LIST | ✅ | |
-| `331` (no topic) but **`332/333` topic set/get** | ⚠️ | topic is always empty today |
+| `331` (no topic) / `332` (topic set) | ✅ | `333` (set-by/at) still open: no form clock in the runtime yet |
 | `431/432/433/451/461/401/411/442` errors | ✅ | |
 
 ## 2. Client requirements (what they actually send)
@@ -79,18 +79,19 @@ degrades gracefully, relies on WHOX-style replies plus
 
 ## 3. GAPS (prioritized)
 
-| Pri | Item | Why | Spec |
-|---|---|---|---|
-| **P0** | `AWAY` (accept + `305`/`306` + `G`/`A` in WHO) | **TheLounge sends `AWAY` right after registration → today `421`** | modern.ircdocs.horse/#away-message |
-| **P0** | `TAGMSG` → no-op (never `421`) | we ACK `message-tags`, so clients emit `TAGMSG` (typing) | ircv3.net/specs/client-tags/typing |
-| **P0** | `005` `CHANMODES` + `STATUSMSG` + `MODES` + `NICKLEN` | clients read them; **valueless tokens crash irc-framework** | draft-brocklesby-irc-isupport-03 |
-| **P1** | `MONITOR` (+ token `MONITOR`, numerics `730–734`) | presence for TheLounge/Halloy/Obby; advertise only once implemented | ircv3.net/specs/extensions/monitor |
-| **P1** | `ISON` (`303`) · `USERHOST` (`302`) | cheap; some clients/tools still use them | modern.ircdocs.horse |
-| **P1** | `VERSION`/`TIME`/`ADMIN`/`INFO`/`STATS` informational replies | clients send them on demand; `421` looks broken | modern.ircdocs.horse |
-| **P1** | topic `332`/`333` + `TOPIC #c :` set | silent failure today | modern.ircdocs.horse/#topic-message |
-| **P1** | `KICK` + `INVITE` (+ `403`/`473`/`482`) | moderation baseline for any real channel | modern.ircdocs.horse |
-| **P1** | `away-notify`, `invite-notify`, `setname`, `standard-replies` | requested by all three; small cost | ircv3.net/specs/extensions/standard-replies |
-| **P1** | `labeled-response` (+ `batch`) | Halloy requests it; response correlation | ircv3.net/specs/extensions/labeled-response |
+| Pri | Item | Why | Spec | Status |
+|---|---|---|---|---|
+| **P0** | `AWAY` (accept + `305`/`306` + `G`/`A` in WHO) | **TheLounge sends `AWAY` right after registration → was `421`** | modern.ircdocs.horse/#away-message | ✅ 2026-12-30 (+ `301` in WHOIS) |
+| **P0** | `TAGMSG` → no-op (never `421`) | we ACK `message-tags`, so clients emit `TAGMSG` (typing) | ircv3.net/specs/client-tags/typing | ✅ 2026-12-30 |
+| **P0** | `005` `CHANMODES` + `STATUSMSG` + `MODES` + `NICKLEN` | clients read them; **valueless tokens crash irc-framework** | draft-brocklesby-irc-isupport-03 | ✅ 2026-12-30 (`CHANMODES=,,,imnt` = only what we enforce) |
+| **P1** | `MONITOR` (+ token `MONITOR`, numerics `730–734`) | presence for TheLounge/Halloy/Obby; advertise only once implemented | ircv3.net/specs/extensions/monitor | ⬜ open (clients only send it if we advertise) |
+| **P1** | `ISON` (`303`) · `USERHOST` (`302`) | cheap; some clients/tools still use them | modern.ircdocs.horse | ✅ 2026-12-30 |
+| **P1** | `VERSION`/`ADMIN`/`INFO`/`STATS` informational replies | clients send them on demand; `421` looks broken | modern.ircdocs.horse | ✅ 2026-12-30 (`TIME` still open — no form clock) |
+| **P1** | topic `332` (+ `333` set-by/at) | silent failure without `332` | modern.ircdocs.horse/#topic-message | ✅ `332` + lock `+t` · ⬜ `333` |
+| **P1** | `KICK` + `INVITE` (+ `403`/`473`/`482`) | moderation baseline for any real channel | modern.ircdocs.horse | ✅ 2026-12-30 (real kick with ops, invite-only enforced) |
+| **P1** | `away-notify`, `invite-notify`, `setname`, `standard-replies` | requested by all/most; small server-side cost | ircv3.net/specs/extensions/standard-replies | ⬜ open |
+| **P1** | `labeled-response` (needs batch) | Halloy requests it; label correlation for responses | ircv3.net/specs/extensions/labeled-response | ⬜ open |
+| **P1** | `n`/`m`/`i` enforcement (`404`/`473`) | advertising a mode without enforcing it is a lie | modern.ircdocs.horse | ✅ 2026-12-30 |
 | **P2** | SASL `PLAIN` (`sasl=PLAIN`) | expected on modern servers; all three REQ it | ircv3.net/specs/extensions/sasl-3.2 |
 | **P2** | `WHOX` token + `354` | clients switch WHO format the moment we advertise it | ircv3.net/specs/extensions/whox |
 | **P2** | `draft/chathistory` + `draft/event-playback` (WIP names!) | history for Obby/Halloy | ircv3.net/specs/extensions/chathistory |
@@ -104,7 +105,7 @@ queues, duplicated echoes).
 
 ## 4. Verification harness
 
-- `python3 /tmp/opencode/ichor_probe.py <host> <port>` — handshake + battery of
+- `python3 scripts/client_probe.py <host> <port>` — handshake + battery of
   commands real clients send; prints every `4xx/5xx` and every silent command.
   Kept as the manual sweep behind **BLOODLINE-025**.
 - `make smoke-ircd` — E2E flow of a real registration (35 tests in `server.blood`

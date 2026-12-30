@@ -19,3 +19,20 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+NOTICE — pre-release (0.1.0)
+
+Ichor is experimental pre-release software:
+
+- **Not audited.** No security review has been performed on it.
+- **No native TLS and no SASL** yet: terminate TLS in front of it and do not
+  expose the plaintext port to the Internet.
+- **The protocol surface may change** without notice until 1.0.
+- **You run it, you own the consequences.** The authors ship the software,
+  not a service: you are solely responsible for how you deploy it, for the
+  networks you operate with it, and for their content, moderation and
+  compliance in your jurisdiction.
+- Report problems privately to the maintainers before opening public issues
+  while the project is pre-release.

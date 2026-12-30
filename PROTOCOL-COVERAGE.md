@@ -64,28 +64,28 @@ when we do S2S linking, at which point they move into scope.
 
 | Command | Covered by (test) | File |
 |---|---|---|
-| `CAP` | `registro completo con CAP produce 001` · `005 con CHANMODES/…` | `server.blood` |
-| `NICK` | `nicks inválidos → 432, sin params → 431` · `433 con target *` · `nick en uso entre clientes → 433` · `cambio de NICK se anuncia en el canal y libera el nick viejo` | `server.blood`, `irc_ops_tests.blood` |
-| `USER` | `sin CAP, NICK+USER registran directo` | `server.blood` |
-| `PING`/`PONG` | `PING responde PONG antes del registro` | `server.blood` |
-| `JOIN` | `M2b: JOIN lista a todos los miembros en 353` · `primer entrante queda con +o` · `+i pide invite (473)` | `server.blood`, `irc_ops_tests.blood` |
-| `PART` | `M2b: PART deja de recibir y se anuncia` · `QUIT limpia ops/voices…` | `server.blood`, `irc_ops_tests.blood` |
-| `PRIVMSG`/`NOTICE` | `M2b: broadcast PRIVMSG a todo el canal` · `PM dirigido va solo al destinatario` · `+n bloquea a los de afuera (404)` · `+m deja mudos a los sin voice (404)` | `server.blood`, `irc_ops_tests.blood` |
-| `MODE` | `M2b: MODE canal → 324/329; MODE nick → 221` · `op da voice…` · `sin op no se puede cambiar modo (482)` · `modo no soportado → 472` · `consulta MODE devuelve los modos reales` | `server.blood`, `irc_ops_tests.blood` |
-| `TOPIC` | `TOPIC lo setea solo un op…` · `TOPIC de canal inexistente → 403; de no-miembro → 442` | `irc_ops_tests.blood` |
-| `KICK` | `KICK real saca al usuario…` · `KICK de no-op → 482 y de fuera del canal → 442` · `op promueve a otro op y puede sacarlo con KICK` | `irc_ops_tests.blood` |
-| `INVITE` | `+i pide invite (473) y INVITE lo abre` · `INVITE a un nick que existe → 401` | `irc_ops_tests.blood`, `server.blood` |
-| `WHO` | `M2b: WHO canal → 352 por miembro + 315 final` · `WHO de canal marca @ y + en los flags` | `server.blood`, `irc_ops_tests.blood` |
-| `NAMES` | `M2b: NAMES explícito lista a todos` · prefijo `@/+` (ver arriba) | `server.blood`, `irc_ops_tests.blood` |
-| `WHOIS` | `M2b: WHOIS cross-user con formato canónico` · `ircd: WHOIS real contra el registro` · `319` con canales/prefijos | `server.blood` |
-| `AWAY` | `AWAY (lo manda theLounge al registrar) — 305/306 + flag G en WHO` | `server.blood` |
-| `MOTD` | `MOTD único — burst y /MOTD dicen lo mismo` | `server.blood` |
-| `LIST` | covered in `comandos informativos…` (321/322/323) | `server.blood` |
-| `ISON`/`USERHOST` | `comandos informativos responden en vez de 421` (303/302) | `server.blood` |
-| `VERSION`/`ADMIN`/`INFO`/`STATS` | `comandos informativos responden en vez de 421` (351/256/371/219/461) | `server.blood` |
-| `TAGMSG` | `TAGMSG nunca responde 421 (cap message-tags ACKeada)` | `server.blood` |
-| `QUIT` | `M2b: QUIT limpia estado y anuncia a quienes comparten canal` · `QUIT limpia ops/voices…` | `server.blood`, `irc_ops_tests.blood` |
-| oper-only group | `KICK de no-op → 482` + `481` for `OPER/CONNECT/REHASH/DIE/WALLOPS/KILL/RESTART` | `server.blood` |
+| `CAP` | `full registration with CAP produces 001` · `005 with CHANMODES/…` | `server.blood` |
+| `NICK` | `invalid nicks → 432, no params → 431` · `433 with target *` · `M2b: nick in use between clients → 433` · `NICK change is announced in the channel and frees the old nick` | `server.blood`, `irc_ops_tests.blood` |
+| `USER` | `without CAP, NICK+USER register directly` | `server.blood` |
+| `PING`/`PONG` | `PING answers PONG before registration` | `server.blood` |
+| `JOIN` | `M2b: JOIN lists every member in 353` · `first joiner gets +o` · `+i requires invite (473)` | `server.blood`, `irc_ops_tests.blood` |
+| `PART` | `M2b: PART stops receiving and is announced` · `QUIT clears ops/voices…` | `server.blood`, `irc_ops_tests.blood` |
+| `PRIVMSG`/`NOTICE` | `M2b: PRIVMSG broadcast to the whole channel` · `directed PM goes only to the recipient` · `+n blocks outsiders (404)` · `+m mutes those without voice (404)` | `server.blood`, `irc_ops_tests.blood` |
+| `MODE` | `M2b: MODE channel →324/329; MODE nick →221` · `op grants voice…` · `without op you cannot change mode (482)` · `unsupported mode → 472` · `MODE query returns the real modes` | `server.blood`, `irc_ops_tests.blood` |
+| `TOPIC` | `only an op can set TOPIC…` · `TOPIC of nonexistent channel → 403; of non-member → 442` | `irc_ops_tests.blood` |
+| `KICK` | `real KICK removes the user…` · `KICK by non-op → 482 and from outside the channel → 442` · `op promotes another op and can kick them with KICK` | `irc_ops_tests.blood` |
+| `INVITE` | `+i requires invite (473) and INVITE opens it` · `INVITE to an existing nick → 401` | `irc_ops_tests.blood`, `server.blood` |
+| `WHO` | `M2b: WHO channel →352 per member + final 315` · `channel WHO marks @ and + in the flags` | `server.blood`, `irc_ops_tests.blood` |
+| `NAMES` | `M2b: explicit NAMES lists everyone (theLounge asks for it after JOIN)` · prefix `@/+` (see above) | `server.blood`, `irc_ops_tests.blood` |
+| `WHOIS` | `M2b: cross-user WHOIS with canonical format (host + *)` · `ircd: real WHOIS against the registry` · `319` with channels/prefixes | `server.blood` |
+| `AWAY` | `AWAY (sent by theLounge on registration) — 305/306 + flag G in WHO` | `server.blood` |
+| `MOTD` | `single MOTD — burst and /MOTD say the same` | `server.blood` |
+| `LIST` | covered in `informative commands…` (321/322/323) | `server.blood` |
+| `ISON`/`USERHOST` | `informative commands answer instead of 421` (303/302) | `server.blood` |
+| `VERSION`/`ADMIN`/`INFO`/`STATS` | `informative commands answer instead of 421` (351/256/371/219/461) | `server.blood` |
+| `TAGMSG` | `TAGMSG never answers 421 (message-tags cap ACKed)` | `server.blood` |
+| `QUIT` | `M2b: QUIT clears state and announces to shared-channel users` · `QUIT clears ops/voices…` | `server.blood`, `irc_ops_tests.blood` |
+| oper-only group | `KICK by non-op → 482` + `481` for `OPER/CONNECT/REHASH/DIE/WALLOPS/KILL/RESTART` | `server.blood` |
 | parser/serializer | 13 protocol tests + 3 property/fuzz tests (128+ seeds) + UnrealIRCd CVE corpus (238 inputs, 0 traps) | `protocol_tests.blood` |
 
 **Totals:** `blood test` = **107 tests, 0 failures** · `blood lint` = 0 ·

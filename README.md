@@ -29,6 +29,24 @@ make lab-up       # server + web client up → http://127.0.0.1:34242
 make health       # one-shot snapshot: gates + coverage + ledger + binary size
 ```
 
+### Install
+
+**From source (works today)** — the block above: get the Blood toolchain,
+clone, `make gates`, `make lab-up`.
+
+**Prebuilt binary (ships with the first release)** — binaries and a
+one-line installer will be attached to [GitHub
+Releases](https://github.com/Collide/ichor/releases):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Collide/ichor/main/install.sh | sh
+```
+
+Until that release exists, build from source — the binary is a single
+**678 KiB** file with no runtime dependencies, so "install" is just copying
+`dist/ichor-ircd` next to your `PATH` and pointing a unit file at it.
+Release notes will carry the SHA-256 of every artifact.
+
 It speaks real IRC on whatever port you bind:
 
 | Port | Protocol | What it is |

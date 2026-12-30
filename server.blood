@@ -345,7 +345,7 @@ fn motd_body() -> Vec<str> {
     let out: Vec<str> = Vec.new()
     out.push("- $SERVER_NAME $SERVER_VERSION · build $BUILD_DATE · commit $GIT_HASH · compile $BUILD_TAKEN · MIT -")
     out.push("- first IRCv3.2 server written in Blood · parse <0.6µs · roundtrip <1µs · hostile reject <40ns -")
-    out.push("- $TESTS_TOTAL tests + property fuzz (lint 0) · UnrealIRCd CVE corpus 238 inputs, 0 traps · PoC benchmarks/POC-RAWEOL.md -")
+    out.push("- $TESTS_TOTAL tests + property fuzz (lint 0) · UnrealIRCd CVE corpus 238 inputs, 0 traps · PoC case study in benchmarks/ -")
     out.push("- docs + wiki https://git.btoven.net/Collide/ichor · specs https://ircv3.net/specs · ledger benchmarks/ledger.jsonl -")
     out.push("- sovereign by design: your server, your rules, your data · offline-first: messages survive partitions -")
     out

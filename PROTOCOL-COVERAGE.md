@@ -1,6 +1,6 @@
 # PROTOCOL-COVERAGE.md — what we promise, and the proof
 
-> **Rule (BLOODLINE-021 guardrail):** we only claim what we test.
+> **Rule:** we only claim what we test.
 > "IRCv3.2 core + strict RFC1459/2812 parser, see `conformance-irc.json`" —
 > never "IRC certified" or "works with every network".
 >
@@ -48,7 +48,7 @@ registration by the **flags upstream itself declares** (`CMD_OPER`,
 `TLINE`, `WALLOPS`, `ZLINE`
 
 **N/A-S2S (31):** the `SVS*`/`SJOIN`/`SQUIT`/`PROTOCTL` family — needed only
-when we do S2S linking (`BLOODLINE-018`), at which point they move into scope.
+when we do S2S linking, at which point they move into scope.
 
 **CLIENT-GAP (51) — the actual debt**, prioritised in
 [`IRCV3-COMPAT.md`](IRCV3-COMPAT.md) §3 (P0→P3). Head of the queue:
@@ -93,7 +93,7 @@ when we do S2S linking (`BLOODLINE-018`), at which point they move into scope.
 
 **Where the tests came from (honest accounting):** 57 written by hand across
 `server.blood` / `irc_ops_tests.blood` / `protocol_tests.blood`, **50 written
-by the free model** through the audit06 matrix and merged after review —
+by the free model** through an automated benchmark run and merged after review —
 `irc_nickquit_tests.blood` (7), `irc_modetopic_tests.blood` (12),
 `irc_numerics_tests.blood` (10), `irc_errors_tests.blood` (14),
 `irc_regcap_tests.blood` (7). Shared helpers live in
@@ -125,14 +125,14 @@ files never redefine them.
 3. **Of what upstream supports:** re-run `make coverage` after every upstream
    bump; the delta *is* the work list.
 
-## 5. Where tests are generated (free models, audit06 benchmark)
+## 5. Where tests are generated (free models, automated runs)
 
 `benchmarks/tasks-protocol-coverage.yaml` + `benchmarks/matrix-free.yaml` —
 matrix runs where free/unlimited models write new tests in a temporary
 worktree; the gate is objective (`blood test` must end `failed=0`), so a run
 either yields **code we can merge** or it doesn't count. The runner deletes
-its worktree (BENCH-008), so each prompt copies the finished file to
-`~/.local/state/audit06/benchmarks/ichor-gen/<task>/` for review+merge.
+its worktree, so each prompt copies the finished file to
+a staging directory **outside** the worktree, for review + merge.
 
 **First campaign — 5/5 tasks OK, $0, 895 s total:**
 
@@ -145,10 +145,9 @@ its worktree (BENCH-008), so each prompt copies the finished file to
 | `proto-registration-cap-motd` | 165.1 s | 7 |
 | **total** | **895 s ≈ 15 min** | **50 merged, suite 64 → 107** |
 
-Ledger: `~/.local/state/audit06/benchmarks/runs-ichor-proto.jsonl` (one JSON
-row per run). Re-run with `make proto-bench`; the runner skips cells already
-in the ledger (BENCH-036), so it only adds new work.
+Ledger: one JSON row per run. Re-run the campaign any time — the runner
+skips cells it has already recorded, so it only ever adds new work.
 
-Honesty note (skill `audit06-benchmark`): the model's output was **reviewed
+Honesty note: the model's output was **reviewed
 and gated**, not trusted — one generated file needed a lint fix (unused
 local) before it could pass `make gates`.

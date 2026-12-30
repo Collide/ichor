@@ -1,10 +1,11 @@
-# IRCv3 + client compatibility matrix — `ichor`
+# IRCv3 + client compatibility — `ichor`
 
-> Machine-readable companion planned in `BLOODLINE-012` (`conformance-irc.json`).
-> Sources verified **2026-12-30**: live `ircv3.net`, and the `main` branches of
-> thelounge/thelounge, kiwiirc/irc-framework, squidowl/halloy and
-> ObsidianIRC/ObsidianIRC (client name **Obby**).
-> Status of this file = **contract draft**: what we promise, what we lag on.
+> Sources verified 2026-12-30: the live specs at **ircv3.net**, and the
+> current sources of **TheLounge** (v4), **irc-framework**, **Halloy** and
+> **Obby** (ObsidianIRC).
+> This file is our public compatibility contract: what we implement, what
+> modern clients actually send, and where we lag. A machine-readable
+> companion (`conformance-irc.json`) is planned.
 
 ## 0. Where the specs live now (read this first)
 
@@ -99,7 +100,7 @@ degrades gracefully, relies on WHOX-style replies plus
 | **P2** | `no-implicit-names`, `message-ids` (`msgid`), `bot-mode`, `typing`/`reply`/`react` relay | polish; rides on `message-tags` + `batch` | ircv3.net/specs/extensions/message-ids |
 | **P3** | `sts`, `utf8-only`, `TARGMAX`, `draft/extended-isupport` | nice-to-have; **never ACK `draft/extended-isupport`** | ircv3.net/specs/extensions/sts |
 
-**Rule (BLOODLINE-021 guardrail):** ACK only what we really implement — a
+**Rule:** ACK only what we really implement — a
 wrong ACK is worse than a missing capability (wrong member lists, stalled WHO
 queues, duplicated echoes).
 
@@ -107,6 +108,6 @@ queues, duplicated echoes).
 
 - `python3 scripts/client_probe.py <host> <port>` — handshake + battery of
   commands real clients send; prints every `4xx/5xx` and every silent command.
-  Kept as the manual sweep behind **BLOODLINE-025**.
+  Kept as the manual usage sweep.
 - `make smoke-ircd` — E2E flow of a real registration (35 tests in `server.blood`
-  cover the numerics; the new commands added by BLOODLINE-025 each get a test).
+  cover the numerics; every new command we add gets a test).

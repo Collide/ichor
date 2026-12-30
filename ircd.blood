@@ -70,7 +70,7 @@ fn close_conn(mut fds: Vec<std.os.Fd>, mut owners: Vec<u64>, id: u64) needs { st
         let _ = owners.try_remove(pos)
         let .Some(fd) = gone else { return }
         std.os.close_quiet(move fd)
-        std.sys.Stdio.eprintln("conn #$id cerrada")
+        std.sys.Stdio.eprintln("conn #$id closed")
     }
 }
 
@@ -91,7 +91,7 @@ pub fn run_ircd() needs { std.os.Libc, std.sys.Stdio, std.tasks.Tasks } fails { 
     // El listener también no-bloqueante: si no, accept() se colgaría y el
     // loop dejaría de atender a los clientes conectados.
     std.os.set_nonblocking(listener)?
-    std.sys.Stdio.eprintln("ichor-ircd escuchando en 0.0.0.0:$PORT · IRCv3.2 experimental (Blood) · event-loop M2b")
+    std.sys.Stdio.eprintln("ichor-ircd listening on 0.0.0.0:$PORT · experimental IRCv3.2 in Blood · M2b event loop")
 
     let sv: Server = server_new()
     let fds: Vec<std.os.Fd> = Vec.new_linear()
@@ -125,7 +125,7 @@ pub fn run_ircd() needs { std.os.Libc, std.sys.Stdio, std.tasks.Tasks } fails { 
                 owners.push(id)
                 bufs.insert(id, Vec.new())
                 server_add_client(mut sv, id)
-                std.sys.Stdio.eprintln("conn #$id abierta")
+                std.sys.Stdio.eprintln("conn #$id opened")
                 events += 1
             }
             .None => ()

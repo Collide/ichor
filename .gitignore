@@ -8,10 +8,10 @@
 *.obj
 /bloodline
 
-# Config local de L0KL (registry de servicios/puertos)
+# local service registry (never publish)
 l0kl.json
 
-# Estado local de audit06 + reportes internos (nunca publicar)
+# local tool state + internal reports (never publish)
 .audit06/
 audit06.yaml
 benchmarks/REPORT-*.md

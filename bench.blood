@@ -1,9 +1,9 @@
 namespace ircv32
 
-// BL-B6 — costo por mensaje (ns/op) vía `blood bench`.
-// Restricciones de la toolchain: pub, `mut b: std.perf.Bencher` -> u64,
-// sin needs/fails/requires. El u64 devuelto acumula trabajo para que el
-// compilador no elimine el cuerpo del loop.
+// BL-B6 — cost per message (ns/op) via `blood bench`.
+// Toolchain restrictions: pub, `mut b: std.perf.Bencher` -> u64,
+// no needs/fails/requires. The returned u64 accumulates work so the
+// compiler cannot eliminate the loop body.
 
 fn demo_msg() -> Msg {
     let tags: Vec<Tag> = Vec.new()
@@ -26,8 +26,8 @@ pub fn bench_parse(mut b: std.perf.Bencher) -> u64 {
 }
 
 pub fn bench_parse_reject(mut b: std.perf.Bencher) -> u64 {
-    // Camino de error barato: rechazo limpio (RawEol) — el caso que el
-    // fuzz encontró; medirlo garantiza que el rechazo no es caro.
+    // Cheap error path: clean rejection (RawEol) — the case the
+    // fuzz found; measuring it guarantees the rejection is not expensive.
     let bad: str = "PRIVMSG a\rb"
     let rejected: u64 = 0
     while b.step() {
@@ -49,8 +49,8 @@ pub fn bench_format(mut b: std.perf.Bencher) -> u64 {
 }
 
 pub fn bench_roundtrip(mut b: std.perf.Bencher) -> u64 {
-    // El invariante completo: parse + format por mensaje (lo que hace el
-    // framer de M2 en cada línea de red).
+    // The full invariant: parse + format per message (what the M2
+    // framer does on every network line).
     let line: str = "@time=2026-12-30T04:00:00.000Z :ada!ada@blood-lang.org PRIVMSG #bloodline :first IRCv3.2 message in Blood"
     let bytes: u64 = 0
     while b.step() {

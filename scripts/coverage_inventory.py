@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
-"""coverage_inventory.py — inventario de comandos: UnrealIRCd vs ichor.
+"""coverage_inventory.py — command inventory: UnrealIRCd vs ichor.
 
-Objetivo (BLOODLINE-027): "100% de lo que prometemos" es MEDIBLE. Este
-script extrae el inventario real de comandos de una fuente upstream (por
-defecto el UnrealIRCd que tenemos en el repo `irc/`), lo cruza con lo que
-ichor implementa hoy y emite una tabla Markdown.
+Goal: "100% of what we promise" is MEASURABLE. This
+script extracts the real command inventory from an upstream source (by
+default the UnrealIRCd we keep in the `irc/` repo), crosses it with what
+ichor implements today and emits a Markdown table.
 
     python3 scripts/coverage_inventory.py                 # tabla markdown
-    python3 scripts/coverage_inventory.py --check         # exit 1 si falta
-                                                           # cobertura de un
-                                                           # comando IMPLEMENTADO
-    python3 scripts/coverage_inventory.py --upstream PATH # otra versión
+    python3 scripts/coverage_inventory.py --check         # exit 1 if coverage
+                                                           # of an IMPLEMENTED
+                                                           # command is missing
+    python3 scripts/coverage_inventory.py --upstream PATH # another version
 
-Por qué re-ejecutable: a futuro cambian las versiones de UnrealIRCd/ergo y
-los specs; el inventario se regenera desde los SOURCES de cada uno, no de
-memoria (decisión del dueño 2026-12-30).
+Why re-runnable: UnrealIRCd/ergo versions and specs change over time; the
+inventory is regenerated from each one's SOURCES, not from memory (owner
+decision 2026-12-30).
 
-Clasificación:
-  IMPLEMENTED  — ichor lo responde con lógica propia (tiene test)
-  ADVERTISED   — lo anunciamos en 005/CAP pero sin lógica todavía (deuda)
-  CLIENT-GAP   — los clientes lo mandan hoy y cae en 421 (IRCV3-COMPAT §3)
-  OPER-ONLY    — respondemos 481 (sin modelo de operadores todavía)
-  N/A-S2S      — servidor↔servidor / services (SVS*): fuera del alcance de
-                 un ircd de un solo nodo
-  N/A-WEB      — RRPC/web (GET/POST/PUT/HEAD): no es comando de cliente IRC
-  OUT-OF-SCOPE — no es comando de cliente (módulos internos de Unreal)
+Classification:
+  IMPLEMENTED  — ichor answers it with its own logic (has a test)
+  ADVERTISED   — we announce it in 005/CAP but no logic yet (debt)
+  CLIENT-GAP   — clients send it today and it falls to 421 (IRCV3-COMPAT §3)
+  OPER-ONLY    — we answer 481 (no operator model yet)
+  N/A-S2S      — server↔server / services (SVS*): out of scope for a
+                 single-node ircd
+  N/A-WEB      — RRPC/web (GET/POST/PUT/HEAD): not an IRC client command
+  OUT-OF-SCOPE — not a client command (Unreal internal modules)
 """
 from __future__ import annotations
 
@@ -34,28 +34,28 @@ import os
 import re
 import sys
 
-# ── Lo que ichor implementa hoy (fuente: server.blood, dispatch) ──────────
+# ── What ichor implements today (source: server.blood, dispatch) ──────────
 ICHOR_IMPLEMENTED = {
     "CAP", "PING", "PONG", "AUTHENTICATE", "QUIT", "NICK", "USER", "JOIN",
     "PART", "PRIVMSG", "NOTICE", "WHOIS", "MOTD", "LIST", "TOPIC", "MODE",
     "WHO", "NAMES", "AWAY", "TAGMSG", "ISON", "USERHOST", "VERSION",
     "ADMIN", "INFO", "STATS", "KICK", "INVITE",
 }
-# Responden 481 a propósito (sin modelo de operadores: BLOODLINE-002)
+# Answer 481 on purpose (no operator model yet)
 ICHOR_OPER_481 = {"OPER", "CONNECT", "REHASH", "DIE", "WALLOPS", "KILL",
                   "RESTART"}
-# Lo que los clientes modernos mandan y hoy cae en 421 (IRCV3-COMPAT.md §3)
+# What modern clients send and today falls to 421 (IRCV3-COMPAT.md §3)
 ICHOR_CLIENT_GAPS = {
     "MONITOR", "TIME", "WHOWAS", "WATCH", "SILENCE", "HELP", "HELPOP",
     "LUSERS", "USERS", "SETNAME", "CHGHOST", "SASL", "STARTTLS", "PASS",
     "WEBIRC", "KNOCK", "RULES", "MAP", "TRACE",
     "CHATHISTORY", "HISTORY", "SINFO",
 }
-# No son comandos de cliente IRC (los registra Unreal como módulos internos)
+# Not IRC client commands (Unreal registers them as internal modules)
 NOT_CLIENT = {
     # web/RRPC
     "GET", "POST", "PUT", "HEAD", "PATCH", "DELETE",
-    # config / módulos / engine
+    # config / modules / engine
     "MODULE", "MODULES", "RELOAD", "SET", "DNS", "GEOIP", "CENTRALAPISERV",
     "RRPC", "TSCTL", "STATUS", "CREDITS", "LICENSE", "REPUTATION",
     "REPUTATIONUNPERM", "POLICY", "PRIVACY", "SPAMREPORT", "SPAMINFO",
@@ -63,7 +63,7 @@ NOT_CLIENT = {
     "EXTJWT", "GET", "LINKSECURITY", "JUMPSERVER", "LAG", "SLOG", "SMO",
     "SDESC", "SVSO",
 }
-# Servidor↔servidor y services (S2S): fuera del alcance de un ircd de un nodo
+# Server↔server and services (S2S): out of scope for a single-node ircd
 S2S = {
     "SQUIT", "SERVER", "SJOIN", "SID", "UID", "EOS", "PROTOCTL", "SVSJOIN",
     "SVSPART", "SVSNICK", "SVSKILL", "SVSMODE", "SVS2MODE", "SVS2SNO",
@@ -74,7 +74,7 @@ S2S = {
 
 
 def upstream_commands(root: str) -> dict[str, str]:
-    """Extrae CommandAdd(...) del árbol upstream → {COMANDO: archivo}."""
+    """Extracts CommandAdd(...) from the upstream tree → {COMMAND: file}."""
     defines: dict[str, str] = {}
     sources = glob.glob(os.path.join(root, "**", "*.c"), recursive=True)
     sources += glob.glob(os.path.join(root, "include", "*.h"))
@@ -112,8 +112,8 @@ def classify(cmd: str, flags: str = "") -> str:
         return "IMPLEMENTED"
     if cmd in ICHOR_OPER_481:
         return "OPER-ONLY"
-    # upstream lo marca como de operador → nuestro 481 es el comportamiento
-    # correcto, no una carencia
+    # upstream marks it as operator → our 481 is the correct
+    # behaviour, not a shortcoming
     if "CMD_OPER" in flags and "CMD_USER" not in flags:
         return "OPER-ONLY"
     if cmd in NOT_CLIENT:
@@ -122,7 +122,7 @@ def classify(cmd: str, flags: str = "") -> str:
         return "N/A-S2S"
     if "CMD_USER" not in flags and "CMD_SERVER" in flags:
         return "N/A-S2S"
-    return "CLIENT-GAP"  # todo lo no listado: deuda visible de cliente
+    return "CLIENT-GAP"  # everything not listed: visible client debt
 
 
 def main() -> int:
@@ -130,18 +130,18 @@ def main() -> int:
     ap.add_argument("--upstream",
                     default=os.path.expanduser(
                         "~/Dev/btoven.net/irc/unrealircd"),
-                    help="árbol fuente de UnrealIRCd (u otro ircd en C)")
+                    help="UnrealIRCd source tree (or another C ircd)")
     ap.add_argument("--check", action="store_true",
-                    help="exit 1 si un IMPLEMENTED upstream no lo está acá")
+                    help="exit 1 if an upstream IMPLEMENTED cmd is missing here")
     args = ap.parse_args()
 
     if not os.path.isdir(args.upstream):
-        print(f"upstream no encontrado: {args.upstream}", file=sys.stderr)
+        print(f"upstream not found: {args.upstream}", file=sys.stderr)
         return 2
 
     cmds = upstream_commands(args.upstream)
     if not cmds:
-        print(f"sin CommandAdd() en {args.upstream}", file=sys.stderr)
+        print(f"no CommandAdd() found in {args.upstream}", file=sys.stderr)
         return 2
 
     buckets: dict[str, list[str]] = {}
@@ -164,11 +164,11 @@ def main() -> int:
           f"({100 * impl // max(total, 1)}%) · gaps = CLIENT-GAP rows")
 
     if args.check:
-        # Lo que decimos implementar debe estar implementado y con test.
+        # What we claim to implement must be implemented and tested.
         missing = sorted(c for c in ICHOR_IMPLEMENTED if c not in cmds)
         if missing:
-            print("\nCHECK: en ICHOR_IMPLEMENTED pero upstream no lo registra"
-                  f" (revisar nombre): {', '.join(missing)}", file=sys.stderr)
+            print("\nCHECK: in ICHOR_IMPLEMENTED but upstream does not register it"
+                  f" (check the name): {', '.join(missing)}", file=sys.stderr)
             return 1
     return 0
 

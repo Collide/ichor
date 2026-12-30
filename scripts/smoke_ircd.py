@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke E2E del bloodline-ircd: cliente IRC crudo contra 127.0.0.1:34122."""
+"""Smoke E2E for the bloodline-ircd: raw IRC client against 127.0.0.1:34122."""
 import socket, time, sys
 
 PORT = 34122
@@ -27,51 +27,51 @@ def recv_all(deadline=2.0):
             break
     return out
 
-print("== 1. CAP LS302 + NICK/USER + CAP END (registro) ==")
+print("== 1. CAP LS302 + NICK/USER + CAP END (registration) ==")
 send("CAP LS302")
 send("NICK ada")
 send("USER ada 0 * :Ada Lovelace")
 send("CAP END")
 reg = recv_all(2.5)
-assert any(" 001 " in l for l in reg), f"sin 001: {reg}"
-assert any("CAP * LS" in l for l in reg), "sin CAP LS"
-assert any(" 005 " in l for l in reg), "sin 005 ISUPPORT"
+assert any(" 001 " in l for l in reg), f"no 001: {reg}"
+assert any("CAP * LS" in l for l in reg), "no CAP LS"
+assert any(" 005 " in l for l in reg), "no 005 ISUPPORT"
 
 print("== 2. PING -> PONG ==")
 send("PING :lag123")
 pong = recv_all(1.5)
-assert any(l.startswith("PONG") and "lag123" in l for l in pong), f"sin PONG: {pong}"
+assert any(l.startswith("PONG") and "lag123" in l for l in pong), f"no PONG: {pong}"
 
 print("== 3. JOIN #ichor ==")
 send("JOIN #ichor")
 jo = recv_all(1.5)
-assert any("JOIN" in l for l in jo), f"sin JOIN: {jo}"
-assert any(" 353 " in l for l in jo), "sin 353"
-assert any(" 366 " in l for l in jo), "sin 366"
+assert any("JOIN" in l for l in jo), f"no JOIN: {jo}"
+assert any(" 353 " in l for l in jo), "no 353"
+assert any(" 366 " in l for l in jo), "no 366"
 
-print("== 4. PRIVMSG al canal: el emisor lo ve por membresía (estándar) ==")
-send("PRIVMSG #ichor :hola a mi")
+print("== 4. PRIVMSG to the channel: the sender sees it via membership (standard) ==")
+send("PRIVMSG #ichor :hello to me")
 noeco = recv_all(1.0)
-assert any("hola a mi" in l for l in noeco), f"sin eco por membresía: {noeco}"
+assert any("hello to me" in l for l in noeco), f"no membership echo: {noeco}"
 
-print("== 5. CAP REQ echo-message + PRIVMSG con eco ==")
+print("== 5. CAP REQ echo-message + PRIVMSG with echo ==")
 send("CAP REQ :echo-message")
 ack = recv_all(1.0)
-assert any("ACK" in l and "echo-message" in l for l in ack), f"sin ACK: {ack}"
-send("PRIVMSG #ichor :hola con eco")
+assert any("ACK" in l and "echo-message" in l for l in ack), f"no ACK: {ack}"
+send("PRIVMSG #ichor :hello with echo")
 eco = recv_all(1.5)
-assert any("hola con eco" in l for l in eco), f"sin eco: {eco}"
+assert any("hello with echo" in l for l in eco), f"no echo: {eco}"
 
-print("== 6. PRIVMSG a nick inexistente -> 401 ==")
-send("PRIVMSG ghost :hola")
+print("== 6. PRIVMSG to a nonexistent nick -> 401 ==")
+send("PRIVMSG ghost :hello")
 n401 = recv_all(1.0)
-assert any(" 401 " in l for l in n401), f"sin 401: {n401}"
+assert any(" 401 " in l for l in n401), f"no 401: {n401}"
 
 print("== 7. WHOIS self ==")
 send("WHOIS ada")
 w = recv_all(1.5)
-assert any(" 311 " in l for l in w), f"sin 311: {w}"
-assert any(" 318 " in l for l in w), "sin 318"
+assert any(" 311 " in l for l in w), f"no 311: {w}"
+assert any(" 318 " in l for l in w), "no 318"
 
 print("== 8. QUIT ==")
 send("QUIT :bye")
@@ -81,7 +81,7 @@ except Exception:
     pass
 s.close()
 
-print("== 9. DOS CLIENTES CHATEANDO (broadcast M2b) ==")
+print("== 9. TWO CLIENTS CHATTING (M2b broadcast) ==")
 import time as _t
 
 def reg(nick):
@@ -107,44 +107,44 @@ try:
 except socket.timeout:
     pass
 
-print("  >> alice: flujo theLounge (MODE + NAMES + WHO + WHOIS cross-user)")
+print("  >> alice: theLounge flow (MODE + NAMES + WHO + WHOIS cross-user)")
 alice.sendall(b"MODE #ichor\r\nNAMES #ichor\r\nWHO #ichor\r\nWHOIS bob\r\n")
 _t.sleep(0.8)
 alice.settimeout(3.0)
 flow = alice.recv(65536).decode(errors="replace")
 print(f"  << {flow.strip()[:400]}")
-assert "324" in flow, f"MODE sin324: {flow!r}"
-assert "353" in flow and "bob" in flow, f"NAMES sin lista de nicks: {flow!r}"
-assert "352" in flow, f"WHO sin352: {flow!r}"
-assert "311" in flow and "bob" in flow, f"WHOIS sin311: {flow!r}"
+assert "324" in flow, f"MODE without 324: {flow!r}"
+assert "353" in flow and "bob" in flow, f"NAMES without a nick list: {flow!r}"
+assert "352" in flow, f"WHO without 352: {flow!r}"
+assert "311" in flow and "bob" in flow, f"WHOIS without 311: {flow!r}"
 
-print("  >> alice: PRIVMSG #ichor :hola bob")
-alice.sendall(b"PRIVMSG #ichor :hola bob\r\n")
+print("  >> alice: PRIVMSG #ichor :hello bob")
+alice.sendall(b"PRIVMSG #ichor :hello bob\r\n")
 _t.sleep(0.6)
 bob.settimeout(3.0)
 got_bob = bob.recv(65536).decode(errors="replace")
-print(f"  << bob recibe: {got_bob.strip()}")
-assert "hola bob" in got_bob, f"bob NO recibió el broadcast: {got_bob!r}"
-assert "alice" in got_bob, f"el remitente no viene identificado: {got_bob!r}"
+print(f"  << bob receives: {got_bob.strip()}")
+assert "hello bob" in got_bob, f"bob did NOT receive the broadcast: {got_bob!r}"
+assert "alice" in got_bob, f"the sender is not identified: {got_bob!r}"
 
-print("  >> bob: PRIVMSG alice :hola alice (PM)")
-bob.sendall(b"PRIVMSG alice :hola alice\r\n")
+print("  >> bob: PRIVMSG alice :hello alice (PM)")
+bob.sendall(b"PRIVMSG alice :hello alice\r\n")
 _t.sleep(0.6)
 alice.settimeout(3.0)
 got_alice = alice.recv(65536).decode(errors="replace")
-print(f"  << alice recibe: {got_alice.strip()}")
-assert "hola alice" in got_alice, f"alice NO recibió el PM: {got_alice!r}"
+print(f"  << alice receives: {got_alice.strip()}")
+assert "hello alice" in got_alice, f"alice did NOT receive the PM: {got_alice!r}"
 
 print("  >> bob: PART #ichor")
 bob.sendall(b"PART #ichor\r\n")
 _t.sleep(0.6)
 alice.settimeout(3.0)
 got_part = alice.recv(65536).decode(errors="replace")
-print(f"  << alice ve el PART: {got_part.strip()}")
-assert "PART" in got_part and "bob" in got_part, f"alice NO vio el PART: {got_part!r}"
+print(f"  << alice sees the PART: {got_part.strip()}")
+assert "PART" in got_part and "bob" in got_part, f"alice did NOT see the PART: {got_part!r}"
 
 alice.sendall(b"QUIT :bye\r\n")
 bob.sendall(b"QUIT :bye\r\n")
 alice.close()
 bob.close()
-print("\nSMOKE E2E: TODO OK ✅")
+print("\nSMOKE E2E: ALL OK ✅")

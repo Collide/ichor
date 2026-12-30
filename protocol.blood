@@ -1,12 +1,12 @@
 namespace ircv32
 
-// Core del protocolo IRC (RFC 1459/2812 + IRCv3.2 message-tags).
-// Diseño: funciones puras — el parser y el serializer no tocan red, reloj ni
-// fs, así todo el state machine del ircd (M2) se testea sin sockets.
-// Línea del wire (CRLF fuera de alcance, lo agrega el framador):
-//   [@tag1=v;tag2] [:prefix] COMANDO [param]... [:trailing]
+// IRC protocol core (RFC 1459/2812 + IRCv3.2 message-tags).
+// Design: pure functions — the parser and serializer touch no network, clock
+// or fs, so the whole ircd state machine (M2) is testable without sockets.
+// Wire line (CRLF out of scope, added by the framer):
+//   [@tag1=v;tag2] [:prefix] COMMAND [param]... [:trailing]
 
-// RFC 2812 §2.3.1: máximo 15 parámetros por mensaje (comando excluido).
+// RFC 2812 §2.3.1: max 15 parameters per message (command excluded).
 pub const MAX_PARAMS: u64 = 15
 
 @derive(Copy, Eq, Show)
@@ -39,9 +39,9 @@ pub struct Msg {
 pub fn parse(line: str) -> Msg fails { ParseError } {
     let s: str = strip_eol(line)
     let b: Vec<u8> = std.bytes.of_str(s)
-    // RFC 2812 / message-tags: CR y LF no pueden aparecer sin escapar en el
-    // contenido de un mensaje (el framer los consume como fin de línea).
-    // Rechazarlos acá garantiza que format() emita líneas siempre reparseables.
+    // RFC 2812 / message-tags: CR and LF cannot appear unescaped in the
+    // content of a message (the framer consumes them as end of line).
+    // Rejecting them here guarantees format() always emits reparseable lines.
     let q: u64 = 0
     while q < b.len() {
         let c: u8 = b[q]
@@ -59,7 +59,7 @@ pub fn parse(line: str) -> Msg fails { ParseError } {
         fail .Empty
     }
     if b[pos] == 64u8 {
-        // @tags — el segmento de tags termina en el primer espacio.
+        // @tags — the tag segment ends at the first space.
         let j: u64 = scan_space(b, pos)
         if j >= b.len() {
             fail .NoCommand
@@ -71,7 +71,7 @@ pub fn parse(line: str) -> Msg fails { ParseError } {
         fail .NoCommand
     }
     if b[pos] == 58u8 {
-        // :prefix — nick!user@host | server. Vacío → error estricto.
+        // :prefix — nick!user@host | server. Empty → strict error.
         let j: u64 = scan_space(b, pos)
         if j <= pos + 1 {
             fail .BadPrefix
@@ -93,7 +93,7 @@ pub fn parse(line: str) -> Msg fails { ParseError } {
             fail .TooManyParams
         }
         if b[pos] == 58u8 {
-            // Último parámetro: todo lo que sigue es trailing (literal).
+            // Last parameter: everything after it is the trailing (literal).
             params.push(s[pos + 1 .. b.len()].clone())
             pos = b.len()
         } else {
@@ -105,8 +105,8 @@ pub fn parse(line: str) -> Msg fails { ParseError } {
     Msg { tags, prefix, command, params }
 }
 
-// Quita los CR/LF finales de la línea (el framer de red los deja pasar).
-// No toca espacios internos: un trailing que termina en espacios se conserva.
+// Strips trailing CR/LF from the line (the network framer lets them through).
+// Internal spaces are untouched: a trailing that ends in spaces is preserved.
 fn strip_eol(s: str) -> str {
     let end: u64 = s.len()
     while end > 0 {
@@ -140,7 +140,7 @@ fn scan_space(b: [u8], i: u64) -> u64 {
     j
 }
 
-// Comando estricto RFC 2812: 3 dígitos numérico, o solo letras.
+// Strict RFC 2812 command: 3-digit numeric, or letters only.
 fn valid_command(b: [u8], from: u64, to: u64) -> bool {
     if to <= from {
         return false
@@ -167,8 +167,8 @@ fn valid_command(b: [u8], from: u64, to: u64) -> bool {
     }
 }
 
-// Segmento de tags sin la '@' inicial: clave(=valor)? separadas por ';'IRCv3.2:
-// `clave` sin '=' → valor None (no confundir con `clave=` → Some("")).
+// Tag segment without the leading '@': key(=value)? pairs separated by ';'.
+// IRCv3.2: a `key` without '=' → value None (don't confuse it with `key=` → Some("")).
 fn parse_tags(seg: str) -> Vec<Tag> fails { ParseError } {
     let out: Vec<Tag> = Vec.new()
     let parts: Vec<str> = seg.split(";")
@@ -193,9 +193,9 @@ fn parse_tags(seg: str) -> Vec<Tag> fails { ParseError } {
     out
 }
 
-// Escapes IRCv3.2 del valor: \s \: \r \n \\. Cualquier otra secuencia se
-// toma como el carácter literal (backslash dropeado); un '\' final se
-// conserva literal. Nunca trapa: solo corta en bytes ascii.
+// IRCv3.2 escapes for the value: \s \: \r \n \\. Any other sequence is
+// taken as the literal character (backslash dropped); a trailing '\' is
+// kept literal. Never traps: only cuts on ascii bytes.
 fn unescape(v: str) -> str {
     let out: str = ""
     let start: u64 = 0
@@ -223,8 +223,8 @@ fn unescape(v: str) -> str {
                 } else if c == 92u8 {
                     out.push("\\")
                 } else if c >= 128u8 {
-                    // Escape con byte no-ascii: conservar el '\' y copiar el
-                    // carácter como parte del run (evita cortar un multibyte).
+                    // Escape with a non-ascii byte: keep the '\' and copy the
+                    // character as part of the run (avoids splitting a multibyte).
                     out.push("\\")
                     i += 1
                     start = i
@@ -244,11 +244,11 @@ fn unescape(v: str) -> str {
     out
 }
 
-// ── Serialización ────────────────────────────────────────────────────────
+// ── Serialization ───────────────────────────────────────────────────────
 
-// Canonico: tags → prefix → comando → middle params → trailing con ':'.
-// El último parámetro SIEMPRE lleva ':' (roundtrip exacto incluso con
-// espacios/vacíos); los middle asumen espacio libre (garantía del parser).
+// Canonical: tags → prefix → command → middle params → trailing with ':'.
+// The last parameter ALWAYS carries ':' (exact roundtrip even with
+// spaces/empties); middle params assume free space (guaranteed by the parser).
 pub fn format(m: Msg) -> str {
     let out: str = ""
     if m.tags.len() > 0 {
@@ -285,7 +285,7 @@ pub fn format(m: Msg) -> str {
     out
 }
 
-// Inverso de unescape: ' ' \; \r \n \. Solo corta en bytes ascii.
+// Inverse of unescape: ' ' \; \r \n \. Only cuts on ascii bytes.
 fn escape_value(v: str) -> str {
     let out: str = ""
     let start: u64 = 0

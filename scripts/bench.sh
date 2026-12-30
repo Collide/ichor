@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# bench.sh — runner de benchmark de bloodline (metodología audit06-benchmark):
-# criterio objetivo, ledger JSONL, "un benchmark nunca rompe" (latencia alta
-# es dato; la única falla es no obtener respuesta).
-# Uso: bash scripts/bench.sh [SEEDS]   (default 512)
+# bench.sh — bloodline benchmark runner (objective criterion, JSONL ledger,
+# "a benchmark never fails" (high latency is data; the only failure is
+# not getting an answer).
+# Usage: bash scripts/bench.sh [SEEDS]   (default 512)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.blood/bin:$PATH"

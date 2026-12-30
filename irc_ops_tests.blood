@@ -1,6 +1,6 @@
 namespace ircv32
 
-// ── BLOODLINE-028 — ops / voices / topic / modes / kick ──────────────────
+// ── ops / voices / topic / modes / kick ──────────────────────────────────
 // The surface the MOTD and the README promise: real +o/+v, topic with
 // +t lock, +n/+m/+i enforced and KICK with permission.
 //
@@ -9,7 +9,7 @@ namespace ircv32
 
 // ── ops ──────────────────────────────────────────────────────────────────
 
-test "ops: primer entrante queda con +o y el canal lo anuncia" {
+test "ops: first joiner gets +o and the channel announces it" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     t_reg(mut sv, 1, "ada")?
@@ -19,7 +19,7 @@ test "ops: primer entrante queda con +o y el canal lo anuncia" {
     assert t_find(o, 1, "353").contains("@ada")
 }
 
-test "ops: el segundo entrante NO es op y lo ve el 353 del otro" {
+test "ops: the second joiner is NOT op and sees it in the other's 353" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -33,7 +33,7 @@ test "ops: el segundo entrante NO es op y lo ve el 353 del otro" {
     assert t_find(o2, 2, "353").contains("@ada bob")
 }
 
-test "ops: sin op no se puede cambiar modo → 482" {
+test "ops: without op no mode change is possible → 482" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -45,7 +45,7 @@ test "ops: sin op no se puede cambiar modo → 482" {
     assert t_find(o, 2, "482").len() > 0
 }
 
-test "ops: op da voice, el broadcast llega a todos y el 353 lo muestra" {
+test "ops: op gives voice, the broadcast reaches everyone and 353 shows it" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -64,7 +64,7 @@ test "ops: op da voice, el broadcast llega a todos y el 353 lo muestra" {
     assert t_find(n2, 2, "353").contains("+bob")
 }
 
-test "ops: op promueve a otro op y puede sacarlo con KICK" {
+test "ops: op promotes another op and can then kick them out" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -82,7 +82,7 @@ test "ops: op promueve a otro op y puede sacarlo con KICK" {
     assert t_find(k2, 1, "482").len() > 0
 }
 
-test "ops: KICK real saca al usuario y deja de recibir mensajes" {
+test "ops: real KICK removes the user and they stop receiving messages" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -102,7 +102,7 @@ test "ops: KICK real saca al usuario y deja de recibir mensajes" {
     assert !t_find(n, 1, "353").contains("bob")
 }
 
-test "ops: KICK de no-op → 482 y de fuera del canal → 442" {
+test "ops: KICK by a non-op → 482 and by an outsider → 442" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -122,7 +122,7 @@ test "ops: KICK de no-op → 482 y de fuera del canal → 442" {
 
 // ── topic (+t) ───────────────────────────────────────────────────────────
 
-test "ops: TOPIC lo setea solo un op, el resto ve 482 y el join lo hereda" {
+test "ops: only an op sets TOPIC, the rest get 482 and the join inherits it" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -150,7 +150,7 @@ test "ops: TOPIC lo setea solo un op, el resto ve 482 y el join lo hereda" {
     assert t_find(b, 3, "332").contains("bienvenidos")
 }
 
-test "ops: TOPIC de canal inexistente → 403; de no-miembro → 442" {
+test "ops: TOPIC on a nonexistent channel → 403; non-member → 442" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -165,7 +165,7 @@ test "ops: TOPIC de canal inexistente → 403; de no-miembro → 442" {
 
 // ── modes +n / +m / +i and lists ─────────────────────────────────────────
 
-test "ops: +n bloquea a los de afuera con 404 y -n lo libera" {
+test "ops: +n blocks outsiders with 404 and -n frees it" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -181,7 +181,7 @@ test "ops: +n bloquea a los de afuera con 404 y -n lo libera" {
     assert t_has(p2, "PRIVMSG #c :hola")
 }
 
-test "ops: +m deja mudos a los sin voice (404) y el voice lo habilita" {
+test "ops: +m silences those without voice (404) and voice enables them" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -203,7 +203,7 @@ test "ops: +m deja mudos a los sin voice (404) y el voice lo habilita" {
     assert t_has(p3, "PRIVMSG #c :ahora si")
 }
 
-test "ops: +i pide invite (473) y INVITE lo abre" {
+test "ops: +i requires an invite (473) and INVITE opens it" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -222,7 +222,7 @@ test "ops: +i pide invite (473) y INVITE lo abre" {
     assert t_find(j2, 2, "473").len() == 0
 }
 
-test "ops: modo no soportado → 472 (k/l todavía no existen)" {
+test "ops: unsupported mode → 472 (k/l don't exist yet)" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     t_reg(mut sv, 1, "ada")?
@@ -233,7 +233,7 @@ test "ops: modo no soportado → 472 (k/l todavía no existen)" {
     assert t_find(o2, 1, "472").len() > 0
 }
 
-test "ops: consulta MODE devuelve los modos reales y refleja los cambios" {
+test "ops: MODE query returns the real modes and reflects the changes" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     t_reg(mut sv, 1, "ada")?
@@ -246,7 +246,7 @@ test "ops: consulta MODE devuelve los modos reales y refleja los cambios" {
     assert !t_find(q2, 1, "324").contains("t")
 }
 
-test "ops: sin op no se cambia ningún modo (482) y sin params → 461" {
+test "ops: no mode change without op (482) and no params → 461" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -262,7 +262,7 @@ test "ops: sin op no se cambia ningún modo (482) y sin params → 461" {
 
 // ── NICK / QUIT / WHO over the new state ─────────────────────────────────
 
-test "ops: cambio de NICK se anuncia en el canal y libera el nick viejo" {
+test "ops: NICK change is announced in the channel and frees the old nick" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -284,7 +284,7 @@ test "ops: cambio de NICK se anuncia en el canal y libera el nick viejo" {
     assert t_has(w, "MODE #c -v bob")
 }
 
-test "ops: QUIT limpia ops/voices y el canal vacío arranca de cero" {
+test "ops: QUIT clears ops/voices and an empty channel starts from scratch" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -308,7 +308,7 @@ test "ops: QUIT limpia ops/voices y el canal vacío arranca de cero" {
     assert !t_find(j, 2, "353").contains("+")
 }
 
-test "ops: WHO de canal marca @ y + en los flags" {
+test "ops: channel WHO marks @ and + in the flags" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)

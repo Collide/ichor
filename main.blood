@@ -1,12 +1,12 @@
 namespace ircv32
 
-// Demo funcional + runner de corpus.
-//   `blood run`                      → ejemplo del README (requisito blood.so)
-//   `blood run -- <archivo>`         → parsea cada línea del corpus y cuenta
-//     ok / fallo limpio / no-utf8 (nunca trapa: es el gate BL-B4)
-// El corpus por defecto en benchmarks es el libFuzzer de UnrealIRCd
-// (irc/laboratory/harness/seeds): mismos inputs hostiles que buscan crashes
-// en el ircd de C → nuestro parser los absorbe o los rechaza limpio.
+// Functional demo + corpus runner.
+//   `blood run`                      → README example (requires blood.so)
+//   `blood run -- <file>`            → parses every corpus line and counts
+//     ok / clean reject / non-utf8 (never traps: that's the BL-B4 gate)
+// The default corpus in benchmarks is UnrealIRCd's libFuzzer
+// (irc/laboratory/harness/seeds): the same hostile inputs that seek crashes
+// in the C ircd → our parser absorbs them or rejects them cleanly.
 
 pub fn main() fails { std.sys.IoError, std.os.Errno, ParseError } {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
@@ -26,9 +26,9 @@ pub fn main() fails { std.sys.IoError, std.os.Errno, ParseError } {
     }
 }
 
-// Corre un archivo de corpus: una línea = un caso. Las líneas que no son
-// UTF-8 válido se cuentan aparte (el parser opera sobre str; en M2 el
-// framer de bytes cubrirá ese tramo).
+// Runs a corpus file: one line = one case. Lines that are not valid
+// UTF-8 are counted separately (the parser operates on str; in M2 the
+// byte framer will cover that stretch).
 fn run_corpus(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let data: Vec<u8> = load_corpus(path)?
     let total: u64 = 0
@@ -72,8 +72,8 @@ fn as_str(chunk: Vec<u8>) -> Option<str> {
     }
 }
 
-// Carga un corpus: directorio (concatena cada archivo con \n) o archivo
-// simple. Las entradas ilegibles (subdirs, permisos) se saltan.
+// Loads a corpus: directory (concatenates every file with \n) or a plain
+// file. Unreadable entries (subdirs, permissions) are skipped.
 fn load_corpus(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
     let listing: Option<Vec<std.sys.DirEntry>> = try_list(path)
     if listing is .Some(ents) {

@@ -1,8 +1,8 @@
 namespace ircv32
 
-// IRCv3.2 CAP negotiation (BLOODLINE-007) — máquina de estados PURA:
-// sin red, sin reloj → 100% testeable con unit tests.
-// Flujo: CAP LS → (NICK/USER en paralelo) → CAP REQ → CAP END → registro.
+// IRCv3.2 CAP negotiation — pure state machine:
+// no network, no clock → 100% testable with unit tests.
+// Flow: CAP LS → (NICK/USER in parallel) → CAP REQ → CAP END → registration.
 
 pub struct CapState {
     pub enabled: Vec<str>
@@ -10,8 +10,8 @@ pub struct CapState {
     pub ended: bool
 }
 
-// Caps que este ircd sabe honrar (M2a). Nada de sasl/batch/labeled-response
-// hasta implementarlos: anunciar lo que no se cumple es mentira de protocolo.
+// Caps this ircd knows how to honor (M2a). No sasl/batch/labeled-response
+// until they are implemented: advertising what you don't fulfill is protocol lying.
 pub fn caps_supported() -> Vec<str> {
     let v: Vec<str> = Vec.new()
     v.push("multi-prefix")
@@ -48,8 +48,8 @@ pub fn caps_has(st: CapState, name: str) -> bool {
     false
 }
 
-// Procesa un comando CAP completo (params = parámetros IRC, params[0] =
-// subcomando). Devuelve las líneas a emitir, ya formateadas.
+// Processes a full CAP command (params = IRC parameters, params[0] =
+// subcommand). Returns the lines to emit, already formatted.
 pub fn caps_handle(mut st: CapState, params: Vec<str>) -> Vec<str> {
     let out: Vec<str> = Vec.new()
     if params.len() == 0 {
@@ -57,7 +57,7 @@ pub fn caps_handle(mut st: CapState, params: Vec<str>) -> Vec<str> {
     }
     let sub: str = std.text.ascii_lower_str(params[0])
     if sub.starts_with("ls") {
-        // "LS", "LS302", "LS301" — todos negocian lista.
+        // "LS", "LS302", "LS301" — all of them negotiate the list.
         st.negotiating = true
         let sup: Vec<str> = caps_supported()
         out.push("CAP * LS :${std.text.join(sup, " ")}")
@@ -98,7 +98,7 @@ pub fn caps_handle(mut st: CapState, params: Vec<str>) -> Vec<str> {
     out
 }
 
-// Habilita un cap si es soportado y aún no estaba. Devuelve si quedó activo.
+// Enables a cap if it is supported and not already on. Returns whether it ended up active.
 fn caps_add(mut st: CapState, name: str) -> bool {
     if !cap_known(name) {
         return false
@@ -112,7 +112,7 @@ fn caps_add(mut st: CapState, name: str) -> bool {
 
 // ── Tests ────────────────────────────────────────────────────────────────
 
-test "caps: LS lista los soportados" {
+test "caps: LS lists the supported ones" {
     let st: CapState = caps_new()
     let out: Vec<str> = caps_handle(mut st, ["LS"])
     assert out.len() == 1
@@ -122,7 +122,7 @@ test "caps: LS lista los soportados" {
     assert !st.ended
 }
 
-test "caps: REQ acepta soportados y rechaza los demás" {
+test "caps: REQ accepts the supported ones and rejects the rest" {
     let st: CapState = caps_new()
     let out: Vec<str> = caps_handle(mut st, ["REQ", "echo-message sasl server-time"])
     assert out.len() == 2
@@ -134,7 +134,7 @@ test "caps: REQ acepta soportados y rechaza los demás" {
     assert !caps_has(st, "sasl")
 }
 
-test "caps: END cierra la negociación" {
+test "caps: END closes the negotiation" {
     let st: CapState = caps_new()
     let _ = caps_handle(mut st, ["LS"])
     let out: Vec<str> = caps_handle(mut st, ["END"])
@@ -143,7 +143,7 @@ test "caps: END cierra la negociación" {
     assert !st.negotiating
 }
 
-test "caps: REQ sin lista es NAK limpio" {
+test "caps: REQ with no list is a clean NAK" {
     let st: CapState = caps_new()
     let out: Vec<str> = caps_handle(mut st, ["REQ"])
     assert out.len() == 1

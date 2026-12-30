@@ -27,7 +27,7 @@ pub struct Server {
     pub clients: Map<u64, Client>
     pub nicks: Map<str, u64>
     pub channels: Map<str, Vec<u64>>
-    // Channel state (BLOODLINE-028: ops/voices/topic/modes — what the
+    // Channel state (ops/voices/topic/modes — what the
     // MOTD and the README promise). `ops`/`voices` live apart from the membership
     // so the shape of `channels` doesn't change (broadcast stays the same).
     pub ops: Map<str, Vec<u64>>
@@ -106,7 +106,7 @@ fn chan_members(sv: Server, chan: str) -> Vec<u64> {
 }
 
 // ── Channel state: ops / voices / modes / topic / invites ────────────────
-// (BLOODLINE-028 — what MOTD and README promise: real +o/+v, not just
+// (what MOTD and README promise: real +o/+v, not just
 //  announcements in 005.)
 
 fn chan_modes(sv: Server, chan: str) -> ChanModes {
@@ -336,7 +336,7 @@ fn cap_on(sv: Server, id: u64, name: str) -> bool {
     }
 }
 
-// MOTD — SINGLE SOURCE (BLOODLINE-024): the registration burst and the
+// MOTD — SINGLE SOURCE: the registration burst and the
 // /MOTD command read THIS list (it used to live duplicated and the two copies
 // already diverged: "238 inputs, 0 traps" vs "238 inputs,0 traps"). Edit only here.
 // Build data (date, commit, compile time, test count) come from
@@ -790,7 +790,7 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
                 return out
             }
 
-            // ── Mode change (BLOODLINE-028): real +o/+v + n/t/m/i ───────
+            // ── Mode change: real +o/+v + n/t/m/i ───────────
             let spec: str = m.params[1]
             if !spec.starts_with("+") && !spec.starts_with("-") {
                 // no sign and not a known list → nothing to do
@@ -928,7 +928,7 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
         }
         let q: str = m.params[0]
         // theLounge asks for explicit NAMES after JOIN/MODE: without it there's no list.
-        // With @/+ prefix like the JOIN 353 (BLOODLINE-028).
+        // With @/+ prefix like the JOIN 353.
         let mem: Vec<u64> = chan_members(sv, q)
         let names: Vec<str> = Vec.new()
         let i: u64 = 0
@@ -941,10 +941,10 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
         return out
     }
 
-    // ── BLOODLINE-025 — commands real clients send that used to fall
+    // ── Commands real clients send that used to fall
     //    into the generic 421 (sweep: /tmp/opencode/ichor_probe.py) ────────
 
-    // Oper-only: there's no operator model yet (BLOODLINE-002), so
+    // Oper-only: there's no operator model yet, so
     // 481 "not an IRC operator" instead of the generic 421 — the client understands it.
     if cmd == "oper" || cmd == "connect" || cmd == "rehash" || cmd == "die" || cmd == "wallops" || cmd == "kill" || cmd == "restart" {
         out.push((id, nr("481", nick, "Permission denied — you're not an IRC operator")))
@@ -1223,7 +1223,7 @@ priv fn register_ok(mut sv: Server, id: u64, nick: str) fails { ParseError } {
     let _ = feed(mut sv, id, "CAP END")?
 }
 
-test "ircd: registro completo con CAP produce 001" {
+test "ircd: full CAP registration produces 001" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let o1: Vec<str> = lines(feed(mut sv, 1, "CAP LS302")?)
@@ -1241,7 +1241,7 @@ test "ircd: registro completo con CAP produce 001" {
     assert o4[o4.len() - 1].contains("376")
 }
 
-test "ircd: sin CAP, NICK+USER registran directo" {
+test "ircd: no CAP, NICK+USER registers directly" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let o1: Vec<str> = lines(feed(mut sv, 1, "NICK bob")?)
@@ -1252,7 +1252,7 @@ test "ircd: sin CAP, NICK+USER registran directo" {
     assert o2[o2.len() - 1].contains("376")
 }
 
-test "ircd: MOTD único — burst y /MOTD dicen lo mismo (BLOODLINE-024)" {
+test "ircd: single MOTD — burst and /MOTD say the same thing" {
     // Single source motd_body(): if someone duplicates the lines again, this
     // test fails (the copies had already diverged on the "238 inputs" spacing).
     let sv: Server = server_new()
@@ -1273,7 +1273,7 @@ test "ircd: MOTD único — burst y /MOTD dicen lo mismo (BLOODLINE-024)" {
     assert manual[1].contains("compile")
 }
 
-test "ircd: AWAY (lo manda theLounge al registrar) — 305/306 + flag G en WHO" {
+test "ircd: AWAY (sent by theLounge on register) — 305/306 + G flag in WHO" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let _ = feed(mut sv, 1, "NICK ada")?
@@ -1295,7 +1295,7 @@ test "ircd: AWAY (lo manda theLounge al registrar) — 305/306 + flag G en WHO" 
     assert w2[0].contains(" H ")
 }
 
-test "ircd: TAGMSG nunca responde 421 (cap message-tags ACKeada)" {
+test "ircd: TAGMSG never answers 421 (message-tags cap ACKed)" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let _ = feed(mut sv, 1, "NICK ada")?
@@ -1304,7 +1304,7 @@ test "ircd: TAGMSG nunca responde 421 (cap message-tags ACKeada)" {
     assert o.len() == 0
 }
 
-test "ircd: comandos informativos responden en vez de 421 (BLOODLINE-025)" {
+test "ircd: informational commands reply instead of 421" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let _ = feed(mut sv, 1, "NICK ada")?
@@ -1318,7 +1318,7 @@ test "ircd: comandos informativos responden en vez de 421 (BLOODLINE-025)" {
     assert lines(feed(mut sv, 1, "STATS")?)[0].contains("461")
     // KICK: outside the channel → 442; already inside (first joiner = op) against
     // a nick that doesn't exist → 401. Cases with a real victim live in
-    // irc_ops_tests.blood (BLOODLINE-028).
+    // irc_ops_tests.blood.
     assert lines(feed(mut sv, 1, "KICK #ichor bob")?)[0].contains("442")
     let _ = feed(mut sv, 1, "JOIN #ichor")?
     assert lines(feed(mut sv, 1, "KICK #ichor bob")?)[0].contains("401")
@@ -1327,7 +1327,7 @@ test "ircd: comandos informativos responden en vez de 421 (BLOODLINE-025)" {
     assert inv[0].contains("401")
 }
 
-test "ircd: 005 con CHANMODES/STATUSMSG/MODES/NICKLEN con valor" {
+test "ircd: 005 with valued CHANMODES/STATUSMSG/MODES/NICKLEN" {
     // A token without a value in 005 breaks irc-framework (theLounge) — IRCV3-COMPAT §2.
     let sv: Server = server_new()
     server_add_client(mut sv, 7)
@@ -1341,7 +1341,7 @@ test "ircd: 005 con CHANMODES/STATUSMSG/MODES/NICKLEN con valor" {
     assert o[4].contains("PREFIX=")
 }
 
-test "ircd: PING responde PONG antes del registro" {
+test "ircd: PING answers PONG before registration" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let o1: Vec<str> = lines(feed(mut sv, 1, "PING :lag")?)
@@ -1349,7 +1349,7 @@ test "ircd: PING responde PONG antes del registro" {
     assert o1[0] == "PONG :lag"
 }
 
-test "ircd: comando prematuro → 451" {
+test "ircd: premature command → 451" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let o1: Vec<str> = lines(feed(mut sv, 1, "PRIVMSG #x :hola")?)
@@ -1357,7 +1357,7 @@ test "ircd: comando prematuro → 451" {
     assert o1[0].contains("451")
 }
 
-test "ircd: nicks inválidos → 432, sin params → 431" {
+test "ircd: invalid nicks → 432, no params → 431" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let o1: Vec<str> = lines(feed(mut sv, 1, "NICK 9bad")?)
@@ -1366,7 +1366,7 @@ test "ircd: nicks inválidos → 432, sin params → 431" {
     assert o2[0].contains("431")
 }
 
-test "M2b: nick en uso entre clientes → 433" {
+test "M2b: nick in use between clients → 433" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -1376,7 +1376,7 @@ test "M2b: nick en uso entre clientes → 433" {
     assert o[0].contains("433")
 }
 
-test "M2b: broadcast PRIVMSG a todo el canal" {
+test "M2b: PRIVMSG broadcast to the whole channel" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -1395,7 +1395,7 @@ test "M2b: broadcast PRIVMSG a todo el canal" {
     assert b[0].starts_with(":ada!ada@ichor")
 }
 
-test "M2b: JOIN lista a todos los miembros en 353" {
+test "M2b: JOIN lists every member in 353" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -1411,7 +1411,7 @@ test "M2b: JOIN lista a todos los miembros en 353" {
     assert names[2].contains("ada bob")
 }
 
-test "M2b: PM dirigido va solo al destinatario" {
+test "M2b: targeted PM goes only to the recipient" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -1423,7 +1423,7 @@ test "M2b: PM dirigido va solo al destinatario" {
     assert o[0].1.contains("pm privado")
 }
 
-test "M2b: PART deja de recibir y se anuncia" {
+test "M2b: PART stops receiving and is announced" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -1441,7 +1441,7 @@ test "M2b: PART deja de recibir y se anuncia" {
     assert b.len() == 0
 }
 
-test "M2b: QUIT limpia estado y anuncia a quienes comparten canal" {
+test "M2b: QUIT clears state and announces to shared-channel users" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -1461,7 +1461,7 @@ test "M2b: QUIT limpia estado y anuncia a quienes comparten canal" {
     assert !re[0].contains("433")
 }
 
-test "ircd: WHOIS real contra el registro" {
+test "ircd: real WHOIS against the registry" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     register_ok(mut sv, 1, "ada")?
@@ -1483,7 +1483,7 @@ test "ircd: unknown command post-reg → 421" {
     assert o[0].contains("421")
 }
 
-test "M2b: MODE canal →324/329; MODE nick →221" {
+test "M2b: MODE channel →324/329; MODE nick →221" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     register_ok(mut sv, 1, "ada")?
@@ -1496,7 +1496,7 @@ test "M2b: MODE canal →324/329; MODE nick →221" {
     assert u[0].contains("221")
 }
 
-test "M2b: NAMES explícito lista a todos (theLounge lo pide tras JOIN)" {
+test "M2b: explicit NAMES lists everyone (theLounge asks for it after JOIN)" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -1511,7 +1511,7 @@ test "M2b: NAMES explícito lista a todos (theLounge lo pide tras JOIN)" {
     assert o[1].contains("366")
 }
 
-test "M2b: WHO canal →352 por miembro +315 final" {
+test "M2b: WHO channel →352 per member + final 315" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -1526,7 +1526,7 @@ test "M2b: WHO canal →352 por miembro +315 final" {
     assert o[2].contains("315")
 }
 
-test "M2b: WHOIS cross-user con formato canónico (host + *)" {
+test "M2b: cross-user WHOIS with canonical format (host + *)" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -1539,7 +1539,7 @@ test "M2b: WHOIS cross-user con formato canónico (host + *)" {
     assert o[0].contains("ichor *")  // host + canonical server field
 }
 
-test "M2b:433 con target * cuando el cliente aún no tiene nick" {
+test "M2b:433 with target * when the client has no nick yet" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sweep of USAGE errors — BLOODLINE-025.
+"""Sweep of USAGE errors.
 
 Sends the handshake + battery of commands that real clients send
 (theLounge / irc-framework, Halloy) and reports:
@@ -16,15 +16,15 @@ PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 34122
 
 BATTERY = [
     # (description, command)
-    ("ISUPPORT/MODE propio", "MODE probeuser"),
+    ("ISUPPORT/MODE own", "MODE probeuser"),
     ("ISON", "ISON probeuser"),
     ("USERHOST", "USERHOST probeuser"),
-    ("WHO propio", "WHO probeuser"),
-    ("WHO canal", "WHO #ichor"),
+    ("WHO own", "WHO probeuser"),
+    ("WHO channel", "WHO #ichor"),
     ("TOPIC get", "TOPIC #ichor"),
     ("NAMES", "NAMES #ichor"),
     ("LIST", "LIST"),
-    ("USERHOST otro", "USERHOST bloodguest"),
+    ("USERHOST other", "USERHOST bloodguest"),
     ("MONITOR +", "MONITOR + probeuser"),
     ("MONITOR list", "MONITOR"),
     ("CHATHISTORY", "CHATHISTORY BEFORE #ichor 10"),
@@ -46,11 +46,11 @@ BATTERY = [
     ("CONNECT", "CONNECT ichor"),
     ("REHASH", "REHASH"),
     ("die", "DIE"),
-    ("PRIVMSG sin target", "PRIVMSG"),
-    ("NOTICE a canal", "NOTICE #ichor :hola"),
+    ("PRIVMSG without target", "PRIVMSG"),
+    ("NOTICE to channel", "NOTICE #ichor :hola"),
     ("INVITE", "INVITE bloodguest #ichor"),
     ("KICK", "KICK #ichor bloodguest :x"),
-    ("NICK invalido", "NICK 1bad"),
+    ("NICK invalid", "NICK 1bad"),
     ("CAP LS pre-reg", "CAP LS 302"),
 ]
 
@@ -106,8 +106,8 @@ def main():
                 flag = " <== 421"
                 errors.append((desc, cmd, l))
         if not lines:
-            flag = " <== SIN RESPUESTA"
-            errors.append((desc, cmd, "(sin respuesta)"))
+            flag = " <== NO RESPONSE"
+            errors.append((desc, cmd, "(no response)"))
         print(f"[{desc}] >> {cmd}")
         for l in lines:
             print(f"      << {l}")
@@ -115,7 +115,7 @@ def main():
             print(f"      {flag}")
 
     s.close()
-    print("\n=== RESUMEN DE ERRORES (%d) ===" % len(errors))
+    print("\n=== ERROR SUMMARY (%d) ===" % len(errors))
     for desc, cmd, resp in errors:
         print(f" - {desc}: {cmd}  ->  {resp}")
 

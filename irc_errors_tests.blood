@@ -1,12 +1,12 @@
 namespace ircv32
 
 // ── Error paths & pre-registration gates (proto-errors-and-gates) ────────
-// Usa los helpers compartidos de testkit_tests.blood (t_all/t_to/t_has/
-// t_find/t_reg/t_join) — NO se redefinen acá.
+// Uses the shared helpers from testkit_tests.blood (t_all/t_to/t_has/
+// t_find/t_reg/t_join) — they are NOT redefined here.
 
-// ── 451: cualquier comando antes de registrarse ──────────────────────────
+// ── 451: any command before registering ──────────────────────────
 
-test "err: 451 PRIVMSG antes de registrarse" {
+test "err: 451 PRIVMSG before registering" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let o: Vec<(u64, str)> = t_all(mut sv, 1, "PRIVMSG #c :hola")?
@@ -14,7 +14,7 @@ test "err: 451 PRIVMSG antes de registrarse" {
     assert t_find(o, 1, "not registered").len() > 0
 }
 
-test "err: 451 JOIN/MODE/PART/TOPIC/NAMES/WHO/WHOIS/LIST antes de registrarse" {
+test "err: 451 JOIN/MODE/PART/TOPIC/NAMES/WHO/WHOIS/LIST before registering" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let o1: Vec<(u64, str)> = t_all(mut sv, 1, "JOIN #c")?
@@ -35,18 +35,18 @@ test "err: 451 JOIN/MODE/PART/TOPIC/NAMES/WHO/WHOIS/LIST antes de registrarse" {
     assert t_find(o8, 1, "451").len() > 0
 }
 
-// ── 461: parámetros faltantes ────────────────────────────────────────────
+// ── 461: missing parameters ────────────────────────────────────────────
 
-test "err: 461 USER sin parámetros suficientes" {
+test "err: 461 USER without enough parameters" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
-    // USER requiere 4 params
+    // USER requires 4 params
     let o: Vec<(u64, str)> = t_all(mut sv, 1, "USER")?
     assert t_find(o, 1, "461").len() > 0
     assert t_find(o, 1, "USER").len() > 0
 }
 
-test "err: 461 JOIN/PART/MODE/KICK/TOPIC/STATS sin parámetros" {
+test "err: 461 JOIN/PART/MODE/KICK/TOPIC/STATS with no parameters" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     t_reg(mut sv, 1, "ada")?
@@ -70,9 +70,9 @@ test "err: 461 JOIN/PART/MODE/KICK/TOPIC/STATS sin parámetros" {
     assert t_find(o_stats, 1, "461").len() > 0
 }
 
-// ── 401: nick/canal desconocido ──────────────────────────────────────────
+// ── 401: unknown nick/channel ──────────────────────────────────────────
 
-test "err: 401 PRIVMSG a nick desconocido" {
+test "err: 401 PRIVMSG to an unknown nick" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     t_reg(mut sv, 1, "ada")?
@@ -81,7 +81,7 @@ test "err: 401 PRIVMSG a nick desconocido" {
     assert t_find(o, 1, "nosuch").len() > 0
 }
 
-test "err: 401 WHOIS a nick desconocido" {
+test "err: 401 WHOIS on an unknown nick" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     t_reg(mut sv, 1, "ada")?
@@ -90,37 +90,37 @@ test "err: 401 WHOIS a nick desconocido" {
     assert t_find(o, 1, "fantasma").len() > 0
 }
 
-// ── 403: canal desconocido / inválido ────────────────────────────────────
+// ── 403: unknown / invalid channel ────────────────────────────────────
 
-test "err: 403 JOIN a canal inválido y TOPIC a canal inexistente" {
+test "err: 403 JOIN to an invalid channel and TOPIC to a nonexistent channel" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     t_reg(mut sv, 1, "ada")?
-    // canal sin '#'
+    // channel without '#'
     let o: Vec<(u64, str)> = t_all(mut sv, 1, "JOIN notachannel")?
     assert t_find(o, 1, "403").len() > 0
 
-    // TOPIC sobre canal que no existe
+    // TOPIC on a channel that does not exist
     let o2: Vec<(u64, str)> = t_all(mut sv, 1, "TOPIC #noexiste :x")?
     assert t_find(o2, 1, "403").len() > 0
 }
 
-// ── 404: no se puede enviar al canal ─────────────────────────────────────
+// ── 404: cannot send to the channel ─────────────────────────────────────
 
-test "err: 404 PRIVMSG a canal con +n desde afuera" {
+test "err: 404 PRIVMSG to a +n channel from outside" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
     t_reg(mut sv, 1, "ada")?
     t_reg(mut sv, 2, "bob")?
     let _ = t_join(mut sv, 1, "#c")?
-    // bob está fuera; +n está por defecto
+    // bob is outside; +n is on by default
     let o: Vec<(u64, str)> = t_all(mut sv, 2, "PRIVMSG #c :hola")?
     assert t_find(o, 2, "404").len() > 0
     assert t_find(o, 2, "Cannot send to channel").len() > 0
 }
 
-test "err: 404 PRIVMSG a canal con +m sin voz" {
+test "err: 404 PRIVMSG to a +m channel without voice" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -129,15 +129,15 @@ test "err: 404 PRIVMSG a canal con +m sin voz" {
     let _ = t_join(mut sv, 1, "#c")?
     let _ = t_join(mut sv, 2, "#c")?
     let _ = t_all(mut sv, 1, "MODE #c +m")?
-    // bob es miembro pero no tiene voz ni op
+    // bob is a member but has neither voice nor op
     let o: Vec<(u64, str)> = t_all(mut sv, 2, "PRIVMSG #c :hola")?
     assert t_find(o, 2, "404").len() > 0
     assert t_find(o, 2, "Cannot send to channel").len() > 0
 }
 
-// ── 431/432: errores de nick ─────────────────────────────────────────────
+// ── 431/432: nick errors ─────────────────────────────────────────────
 
-test "err: 431 NICK faltante y 432 NICK erróneo" {
+test "err: 431 missing NICK and 432 erroneous NICK" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let o: Vec<(u64, str)> = t_all(mut sv, 1, "NICK")?
@@ -149,9 +149,9 @@ test "err: 431 NICK faltante y 432 NICK erróneo" {
     assert t_find(o2, 1, "Erroneous nickname").len() > 0
 }
 
-// ── 473: join a canal invite-only ────────────────────────────────────────
+// ── 473: join to an invite-only channel ────────────────────────────────────────
 
-test "err: 473 JOIN a canal +i sin invitación" {
+test "err: 473 JOIN to a +i channel without invite" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -164,7 +164,7 @@ test "err: 473 JOIN a canal +i sin invitación" {
     assert t_find(o, 2, "+i").len() > 0
 }
 
-// ── 481: comandos solo para operadores IRC ───────────────────────────────
+// ── 481: commands only for IRC operators ───────────────────────────────
 
 test "err: 481 OPER/CONNECT/REHASH/DIE/WALLOPS/KILL/RESTART" {
     let sv: Server = server_new()
@@ -187,9 +187,9 @@ test "err: 481 OPER/CONNECT/REHASH/DIE/WALLOPS/KILL/RESTART" {
     assert t_find(o7, 1, "481").len() > 0
 }
 
-// ── 421: comando desconocido real ────────────────────────────────────────
+// ── 421: genuinely unknown command ────────────────────────────────────────
 
-test "err: 421 comando genuinamente desconocido" {
+test "err: 421 genuinely unknown command" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     t_reg(mut sv, 1, "ada")?
@@ -199,9 +199,9 @@ test "err: 421 comando genuinamente desconocido" {
     assert t_find(o, 1, "Unknown command").len() > 0
 }
 
-// ── TAGMSG tras negociación CAP: sin respuesta ───────────────────────────
+// ── TAGMSG after CAP negotiation: no response ───────────────────────────
 
-test "err: TAGMSG tras CAP negotiation no produce ninguna respuesta" {
+test "err: TAGMSG after CAP negotiation produces no response at all" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     let _ = t_all(mut sv, 1, "CAP LS 302")?

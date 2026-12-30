@@ -1,9 +1,9 @@
 namespace ircv32
 
 // ── Numerics: WHOIS / WHO / NAMES / LIST / ISON / USERHOST / VERSION / ADMIN / INFO / STATS ──
-// Usa SOLO los helpers compartidos de testkit_tests.blood (t_all/t_to/t_has/t_find/t_reg/t_join).
+// Uses ONLY the shared helpers from testkit_tests.blood (t_all/t_to/t_has/t_find/t_reg/t_join).
 
-test "whois: 311 319 317 318 formato canónico (canales con @/+)" {
+test "whois: 311 319 317 318 canonical format (channels with @/+)" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -12,16 +12,16 @@ test "whois: 311 319 317 318 formato canónico (canales con @/+)" {
     t_reg(mut sv, 2, "bob")?
     t_reg(mut sv, 3, "carol")?
 
-    // ada crea #c (op => @) y #d (op => @)
+    // ada creates #c (op => @) and #d (op => @)
     let _ = t_join(mut sv, 1, "#c")?
     let _ = t_join(mut sv, 1, "#d")?
-    // bob se une a #c y recibe +v
+    // bob joins #c and gets +v
     let _ = t_join(mut sv, 2, "#c")?
     let _ = t_all(mut sv, 1, "MODE #c +v bob")?
-    // carol se une a #d (miembro normal, sin prefijo)
+    // carol joins #d (regular member, no prefix)
     let _ = t_join(mut sv, 3, "#d")?
 
-    // WHOIS sobre bob (tiene +v en #c)
+    // WHOIS on bob (has +v in #c)
     let w: Vec<(u64, str)> = t_all(mut sv, 1, "WHOIS bob")?
     let l311: str = t_find(w, 1, " 311 ")
     assert l311.len() > 0
@@ -33,7 +33,7 @@ test "whois: 311 319 317 318 formato canónico (canales con @/+)" {
     let l319: str = t_find(w, 1, " 319 ")
     assert l319.len() > 0
     assert l319.contains(" 319 ada bob :")
-    // bob es +v en #c
+    // bob is +v in #c
     assert l319.contains("+#c")
 
     let l317: str = t_find(w, 1, " 317 ")
@@ -46,42 +46,42 @@ test "whois: 311 319 317 318 formato canónico (canales con @/+)" {
     assert l318.contains("bob")
     assert l318.contains("End of /WHOIS list.")
 
-    // WHOIS sobre ada (op @ en #c y #d) - verifica prefijo @
+    // WHOIS on ada (op @ in #c and #d) - checks the @ prefix
     let wa: Vec<(u64, str)> = t_all(mut sv, 2, "WHOIS ada")?
     let a319: str = t_find(wa, 2, " 319 ")
     assert a319.contains("@#c")
     assert a319.contains("@#d")
-    // sin 301 porque ada no está away
+    // no 301 because ada is not away
     assert t_find(wa, 2, " 301 ").len() == 0
 }
 
-test "whois: 301 solo cuando away" {
+test "whois: 301 only when away" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
     t_reg(mut sv, 1, "ada")?
     t_reg(mut sv, 2, "bob")?
 
-    // sin away: no debe haber 301
+    // not away: there must be no 301
     let w0: Vec<(u64, str)> = t_all(mut sv, 1, "WHOIS bob")?
     assert t_find(w0, 1, " 301 ").len() == 0
     assert t_find(w0, 1, " 311 ").len() > 0
     assert t_find(w0, 1, " 318 ").len() > 0
 
-    // bob se marca away
+    // bob marks himself away
     let _ = t_all(mut sv, 2, "AWAY :almorzando")?
     let w1: Vec<(u64, str)> = t_all(mut sv, 1, "WHOIS bob")?
     let l301: str = t_find(w1, 1, " 301 ")
     assert l301.len() > 0
     assert l301.contains(" 301 ada bob :almorzando")
 
-    // bob vuelve (AWAY sin args) => 301 desaparece
+    // bob returns (AWAY without args) => 301 disappears
     let _ = t_all(mut sv, 2, "AWAY")?
     let w2: Vec<(u64, str)> = t_all(mut sv, 1, "WHOIS bob")?
     assert t_find(w2, 1, " 301 ").len() == 0
 }
 
-test "whois: 401 nick desconocido y 431 sin parámetro" {
+test "whois: 401 unknown nick and 431 without parameter" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     t_reg(mut sv, 1, "ada")?
@@ -98,7 +98,7 @@ test "whois: 401 nick desconocido y 431 sin parámetro" {
     assert l431.contains("No nickname given")
 }
 
-test "who: 352 por miembro con H/G y @/+ flags y 315 por canal" {
+test "who: 352 per member with H/G and @/+ flags and 315 per channel" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -110,7 +110,7 @@ test "who: 352 por miembro con H/G y @/+ flags y 315 por canal" {
     let _ = t_join(mut sv, 1, "#c")?
     let _ = t_join(mut sv, 2, "#c")?
     let _ = t_join(mut sv, 3, "#c")?
-    // ada es op (@) por ser creadora; damos +v a carol; bob queda regular
+    // ada is op (@) as the channel creator; carol gets +v; bob stays regular
     let _ = t_all(mut sv, 1, "MODE #c +v carol")?
     // bob away => flag G
     let _ = t_all(mut sv, 2, "AWAY :out")?
@@ -119,8 +119,8 @@ test "who: 352 por miembro con H/G y @/+ flags y 315 por canal" {
     // 352 <req> <chan> <user> <host> <server> <nick> <flags> <hop> :<realname>
     let ada352: str = t_find(w, 1, " 352 ada #c ")
     assert ada352.len() > 0
-    // ada está aquí (H) y es op (@)
-    // buscar la línea de ada específicamente
+    // ada is here (H) and is op (@)
+    // look specifically for ada's line
     let i: u64 = 0
     let ada_line: str = ""
     let bob_line: str = ""
@@ -144,12 +144,12 @@ test "who: 352 por miembro con H/G y @/+ flags y 315 por canal" {
     assert ada_line.contains(" ichor ichor ada H@ 0 :")
 
     assert bob_line.len() > 0
-    assert bob_line.contains(" G ")  // away => G, sin prefijo de canal
+    assert bob_line.contains(" G ")  // away => G, no channel prefix
     assert !bob_line.contains(" G@ ")
     assert !bob_line.contains(" G+ ")
 
     assert carol_line.len() > 0
-    assert carol_line.contains(" H+ ")  // aquí y voice
+    assert carol_line.contains(" H+ ")  // here and voiced
 
     let end: str = t_find(w, 1, " 315 ")
     assert end.len() > 0
@@ -157,7 +157,7 @@ test "who: 352 por miembro con H/G y @/+ flags y 315 por canal" {
     assert end.contains("End of /WHO list.")
 }
 
-test "who: consulta por nick y 315 terminador" {
+test "who: query by nick and 315 terminator" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -174,14 +174,14 @@ test "who: consulta por nick y 315 terminador" {
     assert end.contains(" 315 ada bob ")
     assert end.contains("End of /WHO list.")
 
-    // nick inexistente: solo 315
+    // nonexistent nick: only 315
     let w2: Vec<(u64, str)> = t_all(mut sv, 1, "WHO nobody")?
     assert t_find(w2, 1, " 352 ").len() == 0
     let end2: str = t_find(w2, 1, " 315 ")
     assert end2.contains("nobody")
 }
 
-test "names: 353 con prefijos y 366" {
+test "names: 353 with prefixes and 366" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -220,7 +220,7 @@ test "list: 321/322/323" {
     assert l321.contains("Channel")
     assert l321.contains("Users")
 
-    // 322 por canal con conteo
+    // 322 per channel with counts
     let i: u64 = 0
     let solo: str = ""
     let dos: str = ""
@@ -239,7 +239,7 @@ test "list: 321/322/323" {
     assert l323.contains("End of /LIST")
 }
 
-test "ison: 303 lista solo los presentes" {
+test "ison: 303 lists only those present" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -256,7 +256,7 @@ test "ison: 303 lista solo los presentes" {
     assert !l303.contains("ghost")
 }
 
-test "userhost: 302 con nick=user@host" {
+test "userhost: 302 with nick=user@host" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     server_add_client(mut sv, 2)
@@ -271,7 +271,7 @@ test "userhost: 302 con nick=user@host" {
     assert !l302.contains("nobody")
 }
 
-test "version admin info stats: numerics esperados" {
+test "version admin info stats: expected numerics" {
     let sv: Server = server_new()
     server_add_client(mut sv, 1)
     t_reg(mut sv, 1, "ada")?
@@ -295,13 +295,13 @@ test "version admin info stats: numerics esperados" {
     assert l374.contains(" 374 ada ")
     assert l374.contains("End of /INFO")
 
-    // STATS sin parámetro => 461
+    // STATS without parameter => 461
     let s0: Vec<(u64, str)> = t_all(mut sv, 1, "STATS")?
     let l461: str = t_find(s0, 1, " 461 ")
     assert l461.contains(" 461 ada ")
     assert l461.contains("STATS")
 
-    // STATS con parámetro => 219
+    // STATS with parameter => 219
     let s1: Vec<(u64, str)> = t_all(mut sv, 1, "STATS u")?
     let l219: str = t_find(s1, 1, " 219 ")
     assert l219.contains(" 219 ada u ")

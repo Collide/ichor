@@ -1,11 +1,11 @@
-# bloodline — puertos operativos (también declarados en L0KL vía commands_sync)
+# bloodline — operational targets (kept in sync with the service registry)
 export PATH := $(HOME)/.blood/bin:$(PATH)
 
 SEEDS ?= 512
 CORPUS ?= ../irc/laboratory/harness/seeds
 
-## health: snapshot de salud del repo (gates + cobertura + ledger + binario)
-##         — una sola salida para pegar en docs/README o en un status report
+## health: repo health snapshot (gates + coverage + ledger + binary)
+##         — one single output to paste into docs/README or a status report
 health:
 	@echo "== ichor health · $$(date -u +%F) =="
 	@export PATH="$(HOME)/.blood/bin:$$PATH"; \
@@ -16,74 +16,67 @@ health:
 	@echo "ledger: $$(wc -l < benchmarks/ledger.jsonl) corridas · ultima $$(tail -1 benchmarks/ledger.jsonl | python3 -c 'import json,sys; print(json.load(sys.stdin).get("ts","?"))' 2>/dev/null || echo '?')"
 	@echo "binary: $$(stat -c %s dist/ichor-ircd 2>/dev/null || echo "?") bytes"
 
-## coverage: inventario de comandos upstream (UnrealIRCd) vs ichor (BLOODLINE-027)
+## coverage: upstream command inventory (UnrealIRCd) vs ichor
 coverage:
 	python3 scripts/coverage_inventory.py
 
-## proto-bench: generacion de tests de protocolo con modelo gratis (BLOODLINE-027)
-proto-bench:
-	audit06 benchmark matrix run --yes \
-	  --tasks benchmarks/tasks-protocol-coverage.yaml \
-	  --matrix benchmarks/matrix-free.yaml \
-	  --ledger $(HOME)/.local/state/audit06/benchmarks/runs-ichor-proto.jsonl
-
-## gates: check + test + lint (puerta de cada commit)
+## gates: check + test + lint (the gate for every commit)
 gates:
 	blood check && blood test && blood lint
 
-## fuzz: property tests con N seeds (SEEDS=2048 para corrida larga)
+## fuzz: property tests with N seeds (SEEDS=2048 for a long run)
 fuzz:
 	blood test --seeds $(SEEDS)
 
-## corpus: parser contra el corpus libFuzzer de UnrealIRCd (BL-B4)
+## corpus: parser against UnrealIRCd's libFuzzer corpus (BL-B4)
 corpus:
 	blood run -- $(CORPUS)
 
-## bench: gates + fuzz + corpus + micro (ns/op) + fila JSONL en benchmarks/ledger.jsonl
+## bench: gates + fuzz + corpus + micro (ns/op) + JSONL row in benchmarks/ledger.jsonl
 bench:
 	bash scripts/bench.sh $(SEEDS)
 
-## ircd: arranca el ircd experimental (puerto L0KL bloodline-ircd = 34122)
+## ircd: start the experimental ircd (port bloodline-ircd = 34122)
 ircd:
 	blood run -- ircd
 
-## micro: costo por mensaje en ns/op (parse/format/roundtrip, BL-B6)
+## micro: cost per message in ns/op (parse/format/roundtrip, BL-B6)
 micro:
 	blood bench
 
-## demo: ejemplo funcional del README (blood.so)
+## demo: functional README example (blood.so)
 demo:
 	blood run
 
-## smoke-ircd: E2E con cliente crudo contra el ircd (arranca y para el server)
+## smoke-ircd: E2E with a raw client against the ircd (starts and stops the server)
 smoke-ircd:
 	@systemctl --user restart bloodline-ircd
 	@sleep 3
 	@python3 scripts/smoke_ircd.py
 
-## lounge-up: instancia theLounge de prueba (L0KL bloodline-lounge, :34242)
+## lounge-up: test theLounge instance (bloodline-lounge, :34242)
 lounge-up:
 	systemctl --user start thelounge-bloodline
 
-## lounge-down: para la instancia de prueba
+## lounge-down: stop the test instance
 lounge-down:
 	systemctl --user stop thelounge-bloodline
 
-## lounge-status: estado de la instancia de prueba
+## lounge-status: status of the test instance
 lounge-status:
 	systemctl --user is-active thelounge-bloodline
 
-## ircd-bg: arranca el ircd en background (log /tmp/bloodline-ircd.log)
+## ircd-bg: start the ircd in background (log /tmp/bloodline-ircd.log)
 ircd-bg:
 	systemctl --user start bloodline-ircd
 
-## ircd-down: para el ircd en background
+## ircd-down: stop the background ircd
 ircd-down:
 	systemctl --user stop bloodline-ircd
 
-## lab-up: ircd + theLounge arriba, listo para prueba manual (http://127.0.0.1:34242)
+## lab-up: ircd + theLounge up, ready for manual testing (http://127.0.0.1:34242)
 lab-up: ircd-bg lounge-up
 
-## deploy: instalación idempotente (build + units + config + health) — re-corrible
+## deploy: idempotent install (build + units + config + health) — re-runnable
 deploy:
 	bash scripts/deploy.sh

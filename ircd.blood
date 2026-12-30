@@ -111,6 +111,11 @@ pub fn run_ircd() needs { std.tasks.Tasks, std.os.Libc, std.sys.Stdio } fails { 
         let cfd: std.os.Fd = std.os.accept_nonblocking(listener)?
         let id: u64 = next_id
         next_id += 1
-        serve_conn(move cfd, id)?
+        // Un error de E/S en UNA conexion (EPIPE/ECONNRESET al caerse el
+        // cliente) NUNCA puede matar al servidor: se loguea y se sigue.
+        let r: Result<(), std.os.Errno> = try { serve_conn(move cfd, id)? }
+        if r.is_err() {
+            std.sys.Stdio.eprintln("conn #$id: error de E/S ignorado (el servidor sigue)")
+        }
     }
 }

@@ -105,6 +105,11 @@ install_unit() {
     local name="$1"
     local src="$2"
     local dst="$HOME/.config/systemd/user/$name"
+    # a published checkout ships no deploy/ directory: skip instead of dying
+    if [ ! -f "$src" ]; then
+        echo "unit: $name skipped (no $src in this checkout)"
+        return 0
+    fi
     if ! cmp -s "$src" "$dst" 2>/dev/null; then
         mkdir -p "$(dirname "$dst")"
         cp "$src" "$dst"
@@ -117,8 +122,10 @@ install_unit() {
 install_unit bloodline-ircd.service deploy/systemd/bloodline-ircd.service
 install_unit thelounge-bloodline.service deploy/systemd/thelounge-bloodline.service
 
-# 3. theLounge config — same rule (repo = source of truth)
-if ! cmp -s deploy/thelounge/config.js "$HOME/.thelounge-bloodline/config.js" 2>/dev/null; then
+# 3. theLounge config — same rule (repo = source of truth); skip if absent
+if [ ! -f deploy/thelounge/config.js ]; then
+    echo "lounge: config skipped (no deploy/thelounge/config.js in this checkout)"
+elif ! cmp -s deploy/thelounge/config.js "$HOME/.thelounge-bloodline/config.js" 2>/dev/null; then
     mkdir -p "$HOME/.thelounge-bloodline"
     cp deploy/thelounge/config.js "$HOME/.thelounge-bloodline/config.js"
     changed=1

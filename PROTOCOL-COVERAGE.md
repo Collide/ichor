@@ -127,8 +127,8 @@ files never redefine them.
 
 ## 5. Where tests are generated (free models, automated runs)
 
-`benchmarks/tasks-protocol-coverage.yaml` + `benchmarks/matrix-free.yaml` —
-matrix runs where free/unlimited models write new tests in a temporary
+A task set plus a model matrix drives these runs — matrix runs where
+free/unlimited models write new tests in a temporary
 worktree; the gate is objective (`blood test` must end `failed=0`), so a run
 either yields **code we can merge** or it doesn't count. The runner deletes
 its worktree, so each prompt copies the finished file to

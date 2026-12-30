@@ -1,0 +1,62 @@
+namespace ircv32
+
+// ── Testkit compartido (BLOODLINE-027) ───────────────────────────────────
+// Helpers para tests del dispatch SIN sockets. Viven acá una sola vez:
+// antes cada archivo de tests los redefinía y al juntarlos chocaban
+// (duplicate definition). Los tests nuevos (incluidos los generados por el
+// modelo gratis) USAN ESTOS NOMBRES y NO los redeclaran.
+//
+//   t_all  → todas las líneas de una transacción (para ver broadcasts)
+//   t_to   → solo las dirigidas a un id
+//   t_has  → ¿alguna línea contiene `needle`?
+//   t_find → primera línea de `id` con `needle` ("" si no hay)
+//   t_reg  → NICK+USER (registra sin CAP)
+//   t_join → JOIN y devuelve las líneas
+
+fn t_all(mut sv: Server, id: u64, raw: str) -> Vec<(u64, str)> fails { ParseError } {
+    let m: Msg = parse(raw)?
+    dispatch(mut sv, id, m)
+}
+
+fn t_to(v: Vec<(u64, str)>, id: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i].0 == id {
+            out.push(v[i].1.clone())
+        }
+        i += 1
+    }
+    out
+}
+
+fn t_has(v: Vec<(u64, str)>, needle: str) -> bool {
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i].1.contains(needle) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+fn t_find(v: Vec<(u64, str)>, id: u64, needle: str) -> str {
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i].0 == id && v[i].1.contains(needle) {
+            return v[i].1.clone()
+        }
+        i += 1
+    }
+    ""
+}
+
+fn t_reg(mut sv: Server, id: u64, nick: str) fails { ParseError } {
+    let _ = t_all(mut sv, id, "NICK $nick")?
+    let _ = t_all(mut sv, id, "USER $nick 0 * :$nick")?
+}
+
+fn t_join(mut sv: Server, id: u64, chan: str) -> Vec<(u64, str)> fails { ParseError } {
+    t_all(mut sv, id, "JOIN $chan")?
+}

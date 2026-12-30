@@ -27,10 +27,37 @@ pub struct Server {
     pub clients: Map<u64, Client>
     pub nicks: Map<str, u64>
     pub channels: Map<str, Vec<u64>>
+    // Estado de canal (BLOODLINE-028: ops/voices/topic/modos — lo que el
+    // MOTD y el README prometen). `ops`/`voices` van aparte de la membresía
+    // para no cambiar la forma de `channels` (broadcast sigue igual).
+    pub ops: Map<str, Vec<u64>>
+    pub voices: Map<str, Vec<u64>>
+    pub cmodes: Map<str, ChanModes>
+    pub topics: Map<str, str>
+    pub invites: Map<str, Vec<u64>>
+}
+
+// Modos de canal "planos" (sin parámetro) que realmente aplicamos.
+// k/l no existen todavía → el server responde 472 (IRCV3-COMPAT.md §3).
+@derive(Copy)
+pub struct ChanModes {
+    pub n: bool
+    pub t: bool
+    pub m: bool
+    pub i: bool
 }
 
 pub fn server_new() -> Server {
-    Server { clients: Map.new(), nicks: Map.new(), channels: Map.new() }
+    Server {
+        clients: Map.new(),
+        nicks: Map.new(),
+        channels: Map.new(),
+        ops: Map.new(),
+        voices: Map.new(),
+        cmodes: Map.new(),
+        topics: Map.new(),
+        invites: Map.new(),
+    }
 }
 
 pub fn server_add_client(mut sv: Server, id: u64) {
@@ -75,6 +102,143 @@ fn chan_members(sv: Server, chan: str) -> Vec<u64> {
         v
     } else {
         Vec.new()
+    }
+}
+
+// ── Estado de canal: ops / voices / modos / topic / invites ──────────────
+// (BLOODLINE-028 — lo que MOTD y README prometen: +o/+v reales, no solo
+//  anuncios en 005.)
+
+fn chan_modes(sv: Server, chan: str) -> ChanModes {
+    if sv.cmodes.lookup(chan) is .Some(c) {
+        c
+    } else {
+        ChanModes { n: true, t: true, m: false, i: false }
+    }
+}
+
+// "+nt" estilo ISUPPORT (324) — solo letras que realmente aplicamos.
+fn cmodes_str(c: ChanModes) -> str {
+    let parts: Vec<str> = Vec.new()
+    if c.n {
+        parts.push("n")
+    }
+    if c.t {
+        parts.push("t")
+    }
+    if c.m {
+        parts.push("m")
+    }
+    if c.i {
+        parts.push("i")
+    }
+    let body: str = std.text.join(parts, "")
+    "+$body"
+}
+
+fn is_op(sv: Server, chan: str, id: u64) -> bool {
+    if sv.ops.lookup(chan) is .Some(v) {
+        v.contains(id)
+    } else {
+        false
+    }
+}
+
+fn is_voice(sv: Server, chan: str, id: u64) -> bool {
+    if sv.voices.lookup(chan) is .Some(v) {
+        v.contains(id)
+    } else {
+        false
+    }
+}
+
+// Prefijo que ve el cliente en 353 / WHO / WHOIS: "@", "+" o "".
+fn member_prefix(sv: Server, chan: str, id: u64) -> str {
+    if is_op(sv, chan, id) {
+        "@"
+    } else {
+        if is_voice(sv, chan, id) {
+            "+"
+        } else {
+            ""
+        }
+    }
+}
+
+fn add_op(mut sv: Server, chan: str, id: u64) {
+    let v: Vec<u64> = if sv.ops.lookup(chan) is .Some(x) { x } else { Vec.new() }
+    if !v.contains(id) {
+        v.push(id)
+    }
+    sv.ops.insert(chan.clone(), v)
+}
+
+fn del_op(mut sv: Server, chan: str, id: u64) {
+    if sv.ops.lookup(chan) is .Some(v) {
+        let rest: Vec<u64> = Vec.new()
+        let i: u64 = 0
+        while i < v.len() {
+            if v[i] != id {
+                rest.push(v[i])
+            }
+            i += 1
+        }
+        sv.ops.insert(chan.clone(), rest)
+    }
+}
+
+fn add_voice(mut sv: Server, chan: str, id: u64) {
+    let v: Vec<u64> = if sv.voices.lookup(chan) is .Some(x) { x } else { Vec.new() }
+    if !v.contains(id) {
+        v.push(id)
+    }
+    sv.voices.insert(chan.clone(), v)
+}
+
+fn del_voice(mut sv: Server, chan: str, id: u64) {
+    if sv.voices.lookup(chan) is .Some(v) {
+        let rest: Vec<u64> = Vec.new()
+        let i: u64 = 0
+        while i < v.len() {
+            if v[i] != id {
+                rest.push(v[i])
+            }
+            i += 1
+        }
+        sv.voices.insert(chan.clone(), rest)
+    }
+}
+
+fn has_invite(sv: Server, chan: str, id: u64) -> bool {
+    if sv.invites.lookup(chan) is .Some(v) {
+        v.contains(id)
+    } else {
+        false
+    }
+}
+
+fn add_invite(mut sv: Server, chan: str, id: u64) {
+    let v: Vec<u64> = if sv.invites.lookup(chan) is .Some(x) { x } else { Vec.new() }
+    if !v.contains(id) {
+        v.push(id)
+    }
+    sv.invites.insert(chan.clone(), v)
+}
+
+// Limpia ops/voices/invites de un miembro que se va (PART/KICK/QUIT).
+fn drop_member(mut sv: Server, chan: str, id: u64) {
+    del_op(mut sv, chan, id)
+    del_voice(mut sv, chan, id)
+    if sv.invites.lookup(chan) is .Some(v) {
+        let rest: Vec<u64> = Vec.new()
+        let i: u64 = 0
+        while i < v.len() {
+            if v[i] != id {
+                rest.push(v[i])
+            }
+            i += 1
+        }
+        sv.invites.insert(chan.clone(), rest)
     }
 }
 
@@ -222,7 +386,7 @@ fn try_register(mut sv: Server, id: u64) -> Vec<(u64, str)> {
     out.push((id, ":$SERVER_NAME 004 $nick $SERVER_NAME $SERVER_VERSION o o"))
     // ISUPPORT con VALORES en todos los tokens: un `CHANTYPES`/`CHANMODES`/
     // `STATUSMSG` sin valor rompe irc-framework (theLounge) — IRCV3-COMPAT.md §2.
-    out.push((id, ":$SERVER_NAME 005 $nick AUTHMSG=0 CHANTYPES=# CHANMODES=b,k,l,imnpst PREFIX=(ov)@+ STATUSMSG=@+ MODES=4 NICKLEN=30 NETWORK=Ichor CASEMAPPING=ascii MSGTAGS :are supported by this server"))
+    out.push((id, ":$SERVER_NAME 005 $nick AUTHMSG=0 CHANTYPES=# CHANMODES=,,,imnt PREFIX=(ov)@+ STATUSMSG=@+ MODES=4 NICKLEN=30 NETWORK=Ichor CASEMAPPING=ascii MSGTAGS :are supported by this server"))
     let ml: Vec<str> = motd_block(nick)
     let k: u64 = 0
     while k < ml.len() {
@@ -361,21 +525,52 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
             out.push((id, nr("403", chan, "No such channel")))
             return out
         }
+        // +i (invite-only): sin invite → 473
+        if chan_modes(sv, chan).i && !has_invite(sv, chan, id) {
+            out.push((id, nr("473", chan, "Cannot join channel (+i)")))
+            return out
+        }
         // Membresía real.
         let mem: Vec<u64> = chan_members(sv, chan)
+        let fresh: bool = mem.len() == 0
         if !mem.contains(id) {
             mem.push(id)
         }
         sv.channels.insert(chan.clone(), mem)
+        // Consume el invite (si lo había) ANTES de dar op: el primer entrante
+        // del canal queda como operador — sin eso no hay +o/+v que aplicar.
+        if sv.invites.lookup(chan) is .Some(iv) {
+            let rest: Vec<u64> = Vec.new()
+            let k: u64 = 0
+            while k < iv.len() {
+                if iv[k] != id {
+                    rest.push(iv[k])
+                }
+                k += 1
+            }
+            sv.invites.insert(chan.clone(), rest)
+        }
+        if fresh {
+            add_op(mut sv, chan, id)
+        }
         // JOIN visible para todos los miembros (incluido el que entra).
         push_chan(mut out, sv, chan, ":${mask_of(sv, id)} JOIN :$chan")
-        out.push((id, nr("331", chan, "No topic is set")))
-        // 353 con TODOS los miembros reales.
+        if fresh {
+            push_chan(mut out, sv, chan, ":$nick MODE $chan +o $nick")
+        }
+        // Topic: 332 si hay, 331 si no. (333 "set by/at" queda pendiente:
+        // no hay reloj formateable en el std actual — IRCV3-COMPAT.md §3.)
+        if sv.topics.lookup(chan) is .Some(tp) {
+            out.push((id, ":$SERVER_NAME 332 $nick $chan :$tp"))
+        } else {
+            out.push((id, nr("331", chan, "No topic is set")))
+        }
+        // 353 con TODOS los miembros reales + prefijo @/+
         let all: Vec<u64> = chan_members(sv, chan)
         let names: Vec<str> = Vec.new()
         let n: u64 = 0
         while n < all.len() {
-            names.push(nick_of(sv, all[n]))
+            names.push("${member_prefix(sv, chan, all[n])}${nick_of(sv, all[n])}")
             n += 1
         }
         out.push((id, ":$SERVER_NAME 353 $nick = $chan :${std.text.join(names, " ")}"))
@@ -402,10 +597,18 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
             }
             n += 1
         }
+        drop_member(mut sv, chan, id)
         if rest.len() > 0 {
             sv.channels.insert(chan.clone(), rest)
         } else {
+            // Canal vacío → su estado (ops/voices/modos/topic/invites) muere
+            // con él, así un futuro JOIN arranca limpio.
             sv.channels.remove(chan)
+            sv.ops.remove(chan)
+            sv.voices.remove(chan)
+            sv.cmodes.remove(chan)
+            sv.topics.remove(chan)
+            sv.invites.remove(chan)
         }
         let reason: str = if m.params.len() > 1 { m.params[1].clone() } else { "" }
         let line: str = if reason.len() > 0 {
@@ -431,6 +634,20 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
             if chan_members(sv, target).len() == 0 {
                 if cmd == "privmsg" {
                     out.push((id, nr("401", target, "No such nick/channel")))
+                }
+                return out
+            }
+            // +n: solo quien está en el canal puede escribir (RFC 2812 §4.3.2)
+            if chan_modes(sv, target).n && !chan_members(sv, target).contains(id) {
+                if cmd == "privmsg" {
+                    out.push((id, nr("404", target, "Cannot send to channel")))
+                }
+                return out
+            }
+            // +m: moderado — solo ops/voices escriben (404 igual)
+            if chan_modes(sv, target).m && !is_op(sv, target, id) && !is_voice(sv, target, id) {
+                if cmd == "privmsg" {
+                    out.push((id, nr("404", target, "Cannot send to channel")))
                 }
                 return out
             }
@@ -462,6 +679,17 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
             // Formato RFC2812 §6.3.2 (verificado contra unrealircd/src/modules/whois.c):
             // 311 <requester> <nick> <user> <host> * :<realname>
             out.push((id, ":$SERVER_NAME 311 $nick $want ${c.user} $SERVER_NAME * :${c.realname}"))
+            // 319: canales con prefijo @/+ (lo que los clientes listan en /whois)
+            let wcs: Vec<str> = shared_chans(sv, tid)
+            if wcs.len() > 0 {
+                let wparts: Vec<str> = Vec.new()
+                let wi: u64 = 0
+                while wi < wcs.len() {
+                    wparts.push("${member_prefix(sv, wcs[wi], tid)}${wcs[wi]}")
+                    wi += 1
+                }
+                out.push((id, ":$SERVER_NAME 319 $nick $want :${std.text.join(wparts, " ")}"))
+            }
             if c.away.len() > 0 {
                 out.push((id, ":$SERVER_NAME 301 $nick $want :${c.away}"))
             }
@@ -499,9 +727,40 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
     }
 
     if cmd == "topic" {
-        if m.params.len() > 0 {
-            out.push((id, nr("331", m.params[0], "No topic is set")))
+        if m.params.len() == 0 {
+            out.push((id, nr("461", nick, "TOPIC not enough parameters")))
+            return out
         }
+        let tch: str = m.params[0]
+        if !valid_channel(tch) || chan_members(sv, tch).len() == 0 {
+            out.push((id, nr("403", tch, "No such channel")))
+            return out
+        }
+        // consulta (TOPIC #canal)
+        if m.params.len() == 1 {
+            if sv.topics.lookup(tch) is .Some(tp) {
+                out.push((id, ":$SERVER_NAME 332 $nick $tch :$tp"))
+            } else {
+                out.push((id, nr("331", tch, "No topic is set")))
+            }
+            return out
+        }
+        // cambio de topic (TOPIC #canal :texto)
+        if !chan_members(sv, tch).contains(id) {
+            out.push((id, nr("442", tch, "You're not on that channel")))
+            return out
+        }
+        if chan_modes(sv, tch).t && !is_op(sv, tch, id) {
+            out.push((id, nr("482", tch, "You're not a channel operator")))
+            return out
+        }
+        let newt: str = m.params[m.params.len() - 1]
+        if newt.len() == 0 {
+            sv.topics.remove(tch)
+        } else {
+            sv.topics.insert(tch.clone(), newt.clone())
+        }
+        push_chan(mut out, sv, tch, ":$nick TOPIC $tch :$newt")
         return out
     }
 
@@ -513,8 +772,9 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
         let mt: str = m.params[0]
         if mt.starts_with("#") || mt.starts_with("&") {
             if m.params.len() == 1 {
-                // consulta: modos del canal (+nt por defecto) + hora de creación
-                out.push((id, ":$SERVER_NAME 324 $nick $mt +nt"))
+                // consulta: modos reales del canal + hora de creación
+                let cm: ChanModes = chan_modes(sv, mt)
+                out.push((id, ":$SERVER_NAME 324 $nick $mt ${cmodes_str(cm)}"))
                 out.push((id, ":$SERVER_NAME 329 $nick $mt $CHANNEL_EPOCH"))
                 return out
             }
@@ -529,7 +789,101 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
                 out.push((id, ":$SERVER_NAME 349 $nick $mt :End of channel exception list"))
                 return out
             }
-            // Cambios de modo: no soportados aún (BLOODLINE-002) — sin respuesta
+
+            // ── Cambio de modo (BLOODLINE-028): +o/+v reales + n/t/m/i ──
+            let spec: str = m.params[1]
+            if !spec.starts_with("+") && !spec.starts_with("-") {
+                // sin signo y no es lista conocida → nada que hacer
+                return out
+            }
+            let add: bool = spec.starts_with("+")
+            // Cualquier cambio de modo exige ser operador del canal.
+            if !is_op(sv, mt, id) {
+                out.push((id, nr("482", mt, "You're not a channel operator")))
+                return out
+            }
+            let cur: ChanModes = chan_modes(sv, mt)
+            let n2: ChanModes = ChanModes { n: cur.n, t: cur.t, m: cur.m, i: cur.i }
+            let applied: Vec<str> = Vec.new()
+            let targets: Vec<str> = Vec.new()
+            let unsupported: Vec<str> = Vec.new()
+            let tpos: u64 = 2
+            let i: u64 = 1
+            while i < spec.len() {
+                let b: u8 = spec.byte(i)
+                if b == 111u8 || b == 118u8 {
+                    // o/v: necesitan nick objetivo y target en el canal
+                    if tpos >= m.params.len() {
+                        out.push((id, nr("461", nick, "MODE not enough parameters")))
+                        return out
+                    }
+                    let tgt: str = m.params[tpos]
+                    tpos += 1
+                    if sv.nicks.lookup(tgt) is .Some(tid) {
+                        if !chan_members(sv, mt).contains(tid) {
+                            out.push((id, nr("441", tgt, "is not on that channel")))
+                            return out
+                        }
+                        if b == 111u8 {
+                            if add {
+                                add_op(mut sv, mt, tid)
+                            } else {
+                                del_op(mut sv, mt, tid)
+                            }
+                            applied.push("o")
+                        } else {
+                            if add {
+                                add_voice(mut sv, mt, tid)
+                            } else {
+                                del_voice(mut sv, mt, tid)
+                            }
+                            applied.push("v")
+                        }
+                        targets.push(tgt.clone())
+                    } else {
+                        out.push((id, nr("401", tgt, "No such nick/channel")))
+                        return out
+                    }
+                } else if b == 110u8 {
+                    n2.n = add
+                    applied.push("n")
+                } else if b == 116u8 {
+                    n2.t = add
+                    applied.push("t")
+                } else if b == 109u8 {
+                    n2.m = add
+                    applied.push("m")
+                } else if b == 105u8 {
+                    n2.i = add
+                    applied.push("i")
+                } else {
+                    // k/l y el resto: aún no aplicados → 472 (honesto; no
+                    // los anunciamos en 005 — IRCV3-COMPAT.md §3)
+                    unsupported.push("?")
+                }
+                i += 1
+            }
+            if unsupported.len() > 0 {
+                out.push((id, nr("472", mt, "is unknown mode char to me")))
+                return out
+            }
+            if applied.len() == 0 {
+                return out
+            }
+            sv.cmodes.insert(mt.clone(), n2)
+            // Broadcast del cambio a todo el canal (incluido el que lo pidió).
+            // OJO: signo y letras van pegados ("+v"), y los nicks después.
+            let mp: Vec<str> = Vec.new()
+            let sign: str = if add { "+" } else { "-" }
+            mp.push(sign)
+            mp.push(std.text.join(applied, ""))
+            let seg: Vec<str> = Vec.new()
+            seg.push(std.text.join(mp, ""))
+            if targets.len() > 0 {
+                seg.push(std.text.join(targets, " "))
+            }
+            let tail: str = std.text.join(seg, " ")
+            push_chan(mut out, sv, mt, ":$nick MODE $mt $tail")
             return out
         }
         // MODE de usuario → estado base
@@ -549,7 +903,7 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
             while i < mem.len() {
                 if sv.clients.lookup(mem[i]) is .Some(c) {
                     // RFC2812 §6.3.1: 352 <req> <chan> <user> <host> <server> <nick> <flags> <hop> :<realname>
-                    out.push((id, ":$SERVER_NAME 352 $nick $q ${c.user} $SERVER_NAME $SERVER_NAME ${c.nick} ${who_flag(c)} 0 :${c.realname}"))
+                    out.push((id, ":$SERVER_NAME 352 $nick $q ${c.user} $SERVER_NAME $SERVER_NAME ${c.nick} ${who_flag(c)}${member_prefix(sv, q, mem[i])} 0 :${c.realname}"))
                 }
                 i += 1
             }
@@ -558,7 +912,7 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
         }
         if sv.nicks.lookup(q) is .Some(tid) {
             if sv.clients.lookup(tid) is .Some(c) {
-                out.push((id, ":$SERVER_NAME 352 $nick $q ${c.user} $SERVER_NAME $SERVER_NAME ${c.nick} ${who_flag(c)} 0 :${c.realname}"))
+                out.push((id, ":$SERVER_NAME 352 $nick $q ${c.user} $SERVER_NAME $SERVER_NAME ${c.nick} ${who_flag(c)}${member_prefix(sv, q, tid)} 0 :${c.realname}"))
             }
             out.push((id, ":$SERVER_NAME 315 $nick $q :End of /WHO list."))
             return out
@@ -574,11 +928,12 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
         }
         let q: str = m.params[0]
         // theLounge pide NAMES explícito tras JOIN/MODE: sin esto no hay lista.
+        // Con prefijo @/+ igual que el 353 del JOIN (BLOODLINE-028).
         let mem: Vec<u64> = chan_members(sv, q)
         let names: Vec<str> = Vec.new()
         let i: u64 = 0
         while i < mem.len() {
-            names.push(nick_of(sv, mem[i]))
+            names.push("${member_prefix(sv, q, mem[i])}${nick_of(sv, mem[i])}")
             i += 1
         }
         out.push((id, ":$SERVER_NAME 353 $nick = $q :${std.text.join(names, " ")}"))
@@ -692,9 +1047,47 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
             out.push((id, nr("442", kch, "You're not on that channel")))
             return out
         }
-        // Sin modelo de ops todavía (BLOODLINE-002): nadie es operador →
-        // 482 honesto, que el cliente entiende, en vez del 421 genérico.
-        out.push((id, nr("482", kch, "You're not a channel operator")))
+        // Solo los operadores patean (y nunca a otro operador).
+        if !is_op(sv, kch, id) {
+            out.push((id, nr("482", kch, "You're not a channel operator")))
+            return out
+        }
+        let kvt: str = m.params[1]
+        if sv.nicks.lookup(kvt) is .Some(tid) {
+            if !chan_members(sv, kch).contains(tid) {
+                out.push((id, nr("441", kvt, "is not on that channel")))
+                return out
+            }
+            if is_op(sv, kch, tid) {
+                out.push((id, nr("482", kch, "You're not a channel operator")))
+                return out
+            }
+            let kreason: str = if m.params.len() > 2 { m.params[2].clone() } else { nick }
+            // El victim sigue siendo miembro al emitir el KICK (lo recibe él
+            // también, como en todo ircd) y recién después se lo saca.
+            push_chan(mut out, sv, kch, ":$nick KICK $kch $kvt :$kreason")
+            let rest: Vec<u64> = Vec.new()
+            let n: u64 = 0
+            while n < mem.len() {
+                if mem[n] != tid {
+                    rest.push(mem[n])
+                }
+                n += 1
+            }
+            drop_member(mut sv, kch, tid)
+            if rest.len() > 0 {
+                sv.channels.insert(kch.clone(), rest)
+            } else {
+                sv.channels.remove(kch)
+                sv.ops.remove(kch)
+                sv.voices.remove(kch)
+                sv.cmodes.remove(kch)
+                sv.topics.remove(kch)
+                sv.invites.remove(kch)
+            }
+            return out
+        }
+        out.push((id, nr("401", kvt, "No such nick/channel")))
         return out
     }
 
@@ -708,6 +1101,10 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
         if sv.nicks.lookup(itgt) is .Some(tid) {
             out.push((id, ":$SERVER_NAME 341 $nick $itgt $ichan"))
             out.push((tid, ":${mask_of(sv, id)} INVITE $itgt :$ichan"))
+            // Guarda el invite: es lo que habilita el JOIN con +i (473).
+            if valid_channel(ichan) {
+                add_invite(mut sv, ichan, tid)
+            }
         } else {
             out.push((id, nr("401", itgt, "No such nick/channel")))
         }
@@ -751,10 +1148,16 @@ pub fn disconnect(mut sv: Server, id: u64, reason: str) -> Vec<(u64, str)> {
             }
             n += 1
         }
+        drop_member(mut sv, chan, id)
         if rest.len() > 0 {
             sv.channels.insert(chan.clone(), rest)
         } else {
             sv.channels.remove(chan)
+            sv.ops.remove(chan)
+            sv.voices.remove(chan)
+            sv.cmodes.remove(chan)
+            sv.topics.remove(chan)
+            sv.invites.remove(chan)
         }
         k += 1
     }
@@ -913,10 +1316,12 @@ test "ircd: comandos informativos responden en vez de 421 (BLOODLINE-025)" {
     assert lines(feed(mut sv, 1, "INFO")?)[0].contains("371")
     assert lines(feed(mut sv, 1, "STATS m")?)[0].contains("219")
     assert lines(feed(mut sv, 1, "STATS")?)[0].contains("461")
-    // KICK: sin modelo de ops → 482 (no 421); fuera del canal → 442
+    // KICK: fuera del canal → 442; ya adentro (primer entrante = op) contra
+    // un nick que no existe → 401. Los casos con víctima real viven en
+    // irc_ops_tests.blood (BLOODLINE-028).
     assert lines(feed(mut sv, 1, "KICK #ichor bob")?)[0].contains("442")
     let _ = feed(mut sv, 1, "JOIN #ichor")?
-    assert lines(feed(mut sv, 1, "KICK #ichor bob")?)[0].contains("482")
+    assert lines(feed(mut sv, 1, "KICK #ichor bob")?)[0].contains("401")
     // INVITE a un nick que existe → 341 + aviso al invitado
     let inv: Vec<str> = lines(feed(mut sv, 1, "INVITE bob #ichor")?)
     assert inv[0].contains("401")

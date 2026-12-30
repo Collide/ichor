@@ -1,0 +1,247 @@
+namespace ircv32
+
+// ── NICK / QUIT / PART — state machine tests ────────────────────────────
+// Helpers copied in the style of irc_ops_tests.blood (o_all/o_to/o_has/o_find).
+// No modifications to existing files.
+
+fn o_all(mut sv: Server, id: u64, raw: str) -> Vec<(u64, str)> fails { ParseError } {
+    let m: Msg = parse(raw)?
+    dispatch(mut sv, id, m)
+}
+
+fn o_to(v: Vec<(u64, str)>, id: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i].0 == id {
+            out.push(v[i].1.clone())
+        }
+        i += 1
+    }
+    out
+}
+
+fn o_has(v: Vec<(u64, str)>, needle: str) -> bool {
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i].1.contains(needle) {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+// Primera línea dirigida a `id` que contiene `needle` ("" si no hay).
+fn o_find(v: Vec<(u64, str)>, id: u64, needle: str) -> str {
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i].0 == id && v[i].1.contains(needle) {
+            return v[i].1.clone()
+        }
+        i += 1
+    }
+    ""
+}
+
+fn o_reg(mut sv: Server, id: u64, nick: str) fails { ParseError } {
+    let _ = o_all(mut sv, id, "NICK $nick")?
+    let _ = o_all(mut sv, id, "USER $nick 0 * :$nick")?
+}
+
+fn o_join(mut sv: Server, id: u64, chan: str) -> Vec<(u64, str)> fails { ParseError } {
+    o_all(mut sv, id, "JOIN $chan")?
+}
+
+// ── NICK ─────────────────────────────────────────────────────────────────
+
+test "nick: cambio se anuncia en canales compartidos y el nick viejo queda libre" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    server_add_client(mut sv, 3)
+    o_reg(mut sv, 1, "ada")?
+    o_reg(mut sv, 2, "bob")?
+    o_reg(mut sv, 3, "carol")?
+    // ada y bob comparten #c; carol está en #other (no compartido)
+    let _ = o_join(mut sv, 1, "#c")?
+    let _ = o_join(mut sv, 2, "#c")?
+    let _ = o_join(mut sv, 3, "#other")?
+
+    let n: Vec<(u64, str)> = o_all(mut sv, 1, "NICK adel")?
+    // broadcast al canal compartido: lo ve el propio ada y bob
+    assert o_find(n, 1, "NICK :adel").len() > 0
+    assert o_find(n, 2, "NICK :adel").len() > 0
+    // el prefijo debe ser la máscara vieja (ada!...)
+    assert o_find(n, 1, "NICK :adel").contains(":ada!")
+    // carol no comparte canal con ada → no recibe nada
+    assert o_find(n, 3, "NICK").len() == 0
+
+    // el nick viejo "ada" quedó libre: carol puede tomarlo
+    let reuse: Vec<(u64, str)> = o_all(mut sv, 3, "NICK ada")?
+    assert o_find(reuse, 3, "433").len() == 0
+    assert o_find(reuse, 3, "432").len() == 0
+
+    // el nick nuevo sigue siendo el de la sesión (prueba por WHOIS self-ish via NAMES)
+    let names: Vec<(u64, str)> = o_all(mut sv, 2, "NAMES #c")?
+    assert o_find(names, 2, "353").contains("adel")
+    assert !o_find(names, 2, "353").contains("ada")
+}
+
+test "nick: 431 cuando falta el nick" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let o: Vec<(u64, str)> = o_all(mut sv, 1, "NICK")?
+    assert o_find(o, 1, "431").len() > 0
+    assert o_find(o, 1, "No nickname given").len() > 0
+}
+
+test "nick: 432 para nick erróneo" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    // empieza con dígito → inválido
+    let o: Vec<(u64, str)> = o_all(mut sv, 1, "NICK 1bad")?
+    assert o_find(o, 1, "432").len() > 0
+    assert o_find(o, 1, "Erroneous nickname").len() > 0
+    // demasiado largo (> 16)
+    let o2: Vec<(u64, str)> = o_all(mut sv, 1, "NICK estenickesdemasiadolargo")?
+    assert o_find(o2, 1, "432").len() > 0
+}
+
+test "nick: 433 en uso, y 433 con target * antes del registro" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    server_add_client(mut sv, 3)
+    o_reg(mut sv, 1, "ada")?
+
+    // cliente 2 ya registrado con otro nick intenta tomar "ada"
+    o_reg(mut sv, 2, "bob")?
+    let o: Vec<(u64, str)> = o_all(mut sv, 2, "NICK ada")?
+    let line: str = o_find(o, 2, "433")
+    assert line.len() > 0
+    assert line.contains(" ada ")
+    // target debe ser el nick actual del solicitante (bob)
+    assert line.contains(" bob ")
+
+    // cliente 3 sin nick (antes de registro) intenta tomar "ada" → target *
+    let o2: Vec<(u64, str)> = o_all(mut sv, 3, "NICK ada")?
+    let line2: str = o_find(o2, 3, "433")
+    assert line2.len() > 0
+    assert line2.contains(" * ")
+    assert line2.contains(" ada ")
+}
+
+// ── QUIT ─────────────────────────────────────────────────────────────────
+
+test "quit: anunciado solo a canales compartidos, limpia nick y membresías" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    server_add_client(mut sv, 3)
+    o_reg(mut sv, 1, "ada")?
+    o_reg(mut sv, 2, "bob")?
+    o_reg(mut sv, 3, "carol")?
+    // ada y bob comparten #c; carol solo en #other
+    let _ = o_join(mut sv, 1, "#c")?
+    let _ = o_join(mut sv, 2, "#c")?
+    let _ = o_join(mut sv, 3, "#other")?
+
+    let q: Vec<(u64, str)> = o_all(mut sv, 1, "QUIT :bye")?
+    // bob (compartido) recibe el QUIT con la máscara de ada y el reason
+    let qb: str = o_find(q, 2, "QUIT")
+    assert qb.len() > 0
+    assert qb.contains(":ada!")
+    assert qb.contains(":bye")
+    // carol no comparte canal → no recibe QUIT
+    assert o_find(q, 3, "QUIT").len() == 0
+    // el que se va no recibe líneas de quit (ya se desconectó)
+    assert o_to(q, 1).len() == 0
+
+    // nick liberado: carol puede usar "ada"
+    let reuse: Vec<(u64, str)> = o_all(mut sv, 3, "NICK ada")?
+    assert o_find(reuse, 3, "433").len() == 0
+
+    // membresía limpiada: NAMES en #c ya no lista a ada
+    let names: Vec<(u64, str)> = o_all(mut sv, 2, "NAMES #c")?
+    let nline: str = o_find(names, 2, "353")
+    assert nline.contains("bob")
+    assert !nline.contains("ada")
+}
+
+test "quit: rejoin despues de QUIT arranca limpio" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    o_reg(mut sv, 1, "ada")?
+    o_reg(mut sv, 2, "bob")?
+    let _ = o_join(mut sv, 1, "#c")?
+    let _ = o_join(mut sv, 2, "#c")?
+
+    // ada se va
+    let _ = o_all(mut sv, 1, "QUIT :gone")?
+
+    // nueva sesión (id nuevo) con el mismo nick se registra y entra
+    server_add_client(mut sv, 10)
+    o_reg(mut sv, 10, "ada")?
+    let j: Vec<(u64, str)> = o_join(mut sv, 10, "#c")?
+
+    // estado limpio: el JOIN/NAMES solo muestra miembros reales (ada nuevo y bob)
+    let names: str = o_find(j, 10, "353")
+    assert names.contains("ada")
+    assert names.contains("bob")
+    // no debe haber duplicados raros: solo 2 miembros (ada, bob)
+    // verificamos también desde el punto de vista de bob
+    let names_b: Vec<(u64, str)> = o_all(mut sv, 2, "NAMES #c")?
+    let nb: str = o_find(names_b, 2, "353")
+    assert nb.contains("ada")
+    assert nb.contains("bob")
+    // y PRIVMSG llega a ambos miembros reales (ada nuevo lo recibe)
+    let p: Vec<(u64, str)> = o_all(mut sv, 2, "PRIVMSG #c :hola de nuevo")?
+    assert o_find(p, 10, "PRIVMSG #c :hola de nuevo").len() > 0
+}
+
+// ── PART ─────────────────────────────────────────────────────────────────
+
+test "part: anunciado y al salir el ultimo miembro el canal queda destruido" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    server_add_client(mut sv, 3)
+    o_reg(mut sv, 1, "ada")?
+    o_reg(mut sv, 2, "bob")?
+    o_reg(mut sv, 3, "carol")?
+    let _ = o_join(mut sv, 1, "#c")?
+    let _ = o_join(mut sv, 2, "#c")?
+
+    // bob se va: PART anunciado a los miembros restantes y al que se va
+    let p: Vec<(u64, str)> = o_all(mut sv, 2, "PART #c :chau")?
+    assert o_find(p, 1, "PART #c :chau").len() > 0
+    assert o_find(p, 2, "PART #c :chau").len() > 0
+    assert o_find(p, 1, ":bob!").len() > 0
+
+    // bob ya no está: NAMES solo muestra a ada
+    let names: Vec<(u64, str)> = o_all(mut sv, 1, "NAMES #c")?
+    let nl: str = o_find(names, 1, "353")
+    assert nl.contains("ada")
+    assert !nl.contains("bob")
+
+    // ada se va: era el último miembro → canal debe destruirse
+    let p2: Vec<(u64, str)> = o_all(mut sv, 1, "PART #c :solo")?
+    // el que se va recibe su propio PART
+    assert o_find(p2, 1, "PART #c :solo").len() > 0
+
+    // canal destruido: carol entra y debe quedar como único miembro (estado limpio)
+    let j: Vec<(u64, str)> = o_join(mut sv, 3, "#c")?
+    let nl2: str = o_find(j, 3, "353")
+    assert nl2.contains("carol")
+    assert !nl2.contains("ada")
+    assert !nl2.contains("bob")
+
+    // además, al no haber nadie más, solo carol está en el canal:
+    // un PRIVMSG de carol se broadcastea solo a ella (miembro único)
+    let msg: Vec<(u64, str)> = o_all(mut sv, 3, "PRIVMSG #c :hola")?
+    assert o_find(msg, 3, "PRIVMSG #c :hola").len() > 0
+    assert o_find(msg, 1, "PRIVMSG").len() == 0
+    assert o_find(msg, 2, "PRIVMSG").len() == 0
+}

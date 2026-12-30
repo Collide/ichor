@@ -4,6 +4,17 @@ export PATH := $(HOME)/.blood/bin:$(PATH)
 SEEDS ?= 512
 CORPUS ?= ../irc/laboratory/harness/seeds
 
+## coverage: inventario de comandos upstream (UnrealIRCd) vs ichor (BLOODLINE-027)
+coverage:
+	python3 scripts/coverage_inventory.py
+
+## proto-bench: generacion de tests de protocolo con modelo gratis (BLOODLINE-027)
+proto-bench:
+	audit06 benchmark matrix run --yes \
+	  --tasks benchmarks/tasks-protocol-coverage.yaml \
+	  --matrix benchmarks/matrix-free.yaml \
+	  --ledger $(HOME)/.local/state/audit06/benchmarks/runs-ichor-proto.jsonl
+
 ## gates: check + test + lint (puerta de cada commit)
 gates:
 	blood check && blood test && blood lint

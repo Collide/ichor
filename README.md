@@ -1,9 +1,11 @@
 # Ichor — IRC, reborn in Blood.
 
-> ⚠️ **PRE-RELEASE (0.1.0).** Experimental software, provided **"AS IS"
-> without warranty of any kind**; not audited, no native TLS (terminate
-> externally), no SASL. You are responsible for how you run it and for the
-> networks you host with it. See [LICENSE](LICENSE) (MIT).
+> **Status: 0.1.0 pre-release (M2b — functional network).** It runs, it is
+> tested (107 tests) and benchmarked (see [Numbers](#numbers-measured-2026-12-30)),
+> but it has not been audited yet and the protocol surface can still change
+> until 1.0. There is **no native TLS** — terminate it in front of
+> nginx/stream (that is the documented posture, not an oversight).
+> Full terms in [LICENSE](LICENSE) (MIT + NOTICE).
 
 **The first IRCv3.2 implementation in Blood.** A strict IRC protocol core
 plus a minimal native IRC server, written in 100% Blood — no C, no external
@@ -66,6 +68,16 @@ maps every implemented command to its test.
 - **Network layer** (`ircd.blood`): `tcp_listen` + non-blocking accept,
   per-connection line framing, linear-fd discipline (`defer close_quiet`).
 
+## Milestones
+
+| | What it means |
+|---|---|
+| **M0** | package scaffold, gates green |
+| **M1** | IRCv3.2 protocol core: parser + serializer + property tests |
+| **M2a** | native server speaking to one client at a time |
+| **M2b** ← | **functional network**: non-blocking event loop, several clients connected at once, real broadcast (`JOIN`/`PART`/`QUIT`/`NICK`/`PRIVMSG` reach everyone in the channel), channel state with ops/voices, and a web client end-to-end. **This is where 0.1.0 sits.** |
+| **M3** | bots/agents as a Blood layer — IRC as transport for AI agents |
+
 ## Numbers (measured, 2026-12-30)
 
 | What | Value |
@@ -91,6 +103,23 @@ measured because hostile input is what breaks C ircds.
   benchmark run in <1 s of CPU, fixed with a strict `RawEol` reject
   (RFC 2812). Story: [`benchmarks/POC-RAWEOL.md`](benchmarks/POC-RAWEOL.md).
 
+## Capacity — projection from the measurements ⚠️
+
+Not a benchmark yet: these are **projections from the measured protocol
+cost**, with the arithmetic shown so you can argue with them. The real burst
+benchmark (N clients × M channels) is on the roadmap.
+
+| Question | Projection | How |
+|---|---|---|
+| Messages/s,1 core | **~50–100k** | measured roundtrip **0.78 µs** of protocol work → ~1.3M msg/s ceiling, minus an assumed **10–20×** for socket I/O, line framing and broadcast fan-out |
+| Messages/s, 2-core node | **~100–200k** | same ×2 (the event loop is single-threaded today) |
+| Concurrent chatty users (≈1 msg/s each) | **~50k of protocol headroom per core** | 50–100k msg/s ÷ 1 msg/s/user — connection memory is **not measured yet** |
+| Nodes per host | **tens** | 678 KiB binary, no runtime dependencies → one per container on a mesh node |
+| Deploy or restart a node | **seconds** | `make lab-up`; the deploy is idempotent (second run reports `changed=0`) |
+
+Rounded up on purpose: an order of magnitude to design against, not a
+promise. Everything actually measured is in the table above.
+
 ## What clients need vs what we promise
 
 `PROTOCOL-COVERAGE.md` maps **every implemented command to the test that
@@ -102,8 +131,8 @@ TheLounge, Halloy and Obby actually send. We only claim what we test.
 
 - **M3:** bots/agents as Blood `service`/`layer` — IRC as the transport for
   the new world of AI agents.
-- **Federation:** S2S linking and mesh onboarding (research in
-  `RESEARCH.md`), benchmark backlog in `BENCHMARKS.md`.
+- **Federation:** S2S linking and mesh onboarding — the protocol is the
+  contract, so other networks can link without asking us.
 - **Not yet (and not advertised):** SASL, TLS (terminate externally today),
   `MONITOR`/`WHOWAS`/`TIME`, `k`/`l` channel modes, ban lists you can set.
   See `IRCV3-COMPAT.md` §3 for the prioritised list.
@@ -120,8 +149,7 @@ TheLounge, Halloy and Obby actually send. We only claim what we test.
 | `irc_ops_tests.blood` · `irc_*_tests.blood` · `testkit_tests.blood` | protocol test suite (107 tests) |
 | `PROTOCOL-COVERAGE.md` | what we promise ↔ the test that proves it (regenerate: `make coverage`) |
 | `IRCV3-COMPAT.md` | spec status + what TheLounge/Halloy/Obby need + gap list |
-| `scripts/` | `bench.sh` (ledger), `smoke_ircd.py` (E2E), `client_probe.py` (usage sweep), `deploy.sh`, `mirror-public.sh` |
-| `BENCHMARKS.md` · `RESEARCH.md` · `DEPLOY.md` · `GTM-ANGLES.md` | plan, evidence and strategy (internal) |
+| `scripts/` | `bench.sh` (ledger), `smoke_ircd.py` (E2E), `client_probe.py` (usage sweep), `deploy.sh`, `coverage_inventory.py` (`make coverage`) |
 
 ## License
 

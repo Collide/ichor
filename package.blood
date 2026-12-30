@@ -1,5 +1,5 @@
 Package {
-    name: "bloodline"
+    name: "ircv32"
     version: "0.1.0"
-    entry: "bloodline.main"
+    entry: "ircv32.main"
 }

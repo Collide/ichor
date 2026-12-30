@@ -4,6 +4,6 @@ namespace ircv32
 // de tests de los gates. Commitear junto al push: mismo HEAD + mismos gates
 // → mismo contenido → sin drift. Fuente de verdad: git y `blood test`.
 pub const BUILD_DATE: str = "2026-12-30"
-pub const GIT_HASH: str = "fc0f0f4"
+pub const GIT_HASH: str = "3c2b7dc"
 pub const BUILD_TAKEN: str = "~5s"
-pub const TESTS_TOTAL: str = "57"
+pub const TESTS_TOTAL: str = "107"

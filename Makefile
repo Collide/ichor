@@ -14,7 +14,10 @@ health:
 	blood lint 2>&1 | tail -1
 	@python3 scripts/coverage_inventory.py 2>/dev/null | grep -E "^\*\*implemented"
 	@echo "ledger: $$(wc -l < benchmarks/ledger.jsonl) corridas · ultima $$(tail -1 benchmarks/ledger.jsonl | python3 -c 'import json,sys; print(json.load(sys.stdin).get("ts","?"))' 2>/dev/null || echo '?')"
-	@echo "binary: $$(stat -c %s dist/ichor-ircd 2>/dev/null || echo '?') bytes"
+	@sz=$$(stat -c %s dist/ichor-ircd 2>/dev/null || echo 0); \
+	budget=716800; \
+	if [ "$$sz" -le "$$budget" ]; then echo "binary: $$sz bytes · budget 700 KiB ✓ ($$(( budget - sz )) bytes libres)"; \
+	else echo "binary: $$sz bytes · BUDGET EXCEDIDO (+$$(( sz - budget )) bytes sobre 700 KiB)"; fi
 
 ## coverage: inventario de comandos upstream (UnrealIRCd) vs ichor (BLOODLINE-027)
 coverage:

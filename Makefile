@@ -59,3 +59,7 @@ ircd-down:
 
 ## lab-up: ircd + theLounge arriba, listo para prueba manual (http://127.0.0.1:34242)
 lab-up: ircd-bg lounge-up
+
+## deploy: instalación idempotente (build + units + config + health) — re-corrible
+deploy:
+	bash scripts/deploy.sh

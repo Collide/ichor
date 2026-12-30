@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# deploy.sh — instalación/despliegue IDEMPOTENTE de ichor (local; el remoto
-# reusa este script con la misma fuente de verdad en el repo).
+# deploy.sh — IDEMPOTENT ichor install/deploy (local; the remote end
+# reuses this script with the same source of truth in the repo).
 #
-# Contrato de idempotencia (por qué esto corre en producción y en GitHub):
-#   - re-ejecutar SIEMPRE converge al mismo estado (nunca degrada)
-#   - la config vive en deploy/ (repo) → cmp detecta drift vs la máquina
-#   - restart SOLO si algo cambió (no caemos conexiones por correrlo dos veces)
-#   - cero secretos en el repo; gate de disco ≥8 GB (lección testers-rust)
-#   - health checks al final: si no responde, exit 1
+# Idempotency contract (why this runs in production and on GitHub):
+#   - re-running ALWAYS converges to the same state (never degrades)
+#   - config lives in deploy/ (repo) → cmp detects drift vs the machine
+#   - restart ONLY if something changed (we don't drop connections by running it twice)
+#   - zero secrets in the repo; ≥8 GB disk gate (testers-rust lesson)
+#   - health checks at the end: if it doesn't respond, exit 1
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.blood/bin:$PATH"
 
 changed=0
 
-# 0. Gate de disco (los binarios de Blood + cache crecen)
+# 0. Disk gate (Blood binaries + cache keep growing)
 free=$(df --output=avail -B1G . | tail -1 | tr -d ' ')
 if [ "$free" -lt 8 ]; then
     echo "FAIL: disco libre ${free}G < 8G (gate BUILD-001)" >&2
@@ -22,10 +22,10 @@ if [ "$free" -lt 8 ]; then
 fi
 echo "disco: ${free}G libres ✓"
 
-# 0b. build.blood — sello de build (BLOODLINE-024): fecha + commit + nº de
-#     tests + compile time. Se regenera ANTES de los gates (si el archivo
-#     quedó roto a mano, éste lo auto-sana) y de nuevo después con el nº de
-#     tests real.
+# 0b. build.blood — build seal (BLOODLINE-024): date + commit + number of
+#     tests + compile time. Regenerated BEFORE the gates (if the file was
+#     broken by hand, this heals it) and again afterwards with the number of
+#     real tests.
 if git rev-parse --git-dir >/dev/null 2>&1; then
     bd="$(git log -1 --format=%cs)"
     gh="$(git rev-parse --short HEAD)"
@@ -33,13 +33,13 @@ else
     bd="$(date -u +%F)"
     gh="nosrc"
 fi
-grab_const() { # <nombre> → valor del const en build.blood (vacío si no está)
+grab_const() { # <name> → value of the const in build.blood (empty if absent)
     grep -o "$1: str = \"[^\"]*\"" build.blood 2>/dev/null | sed 's/.*"\(.*\)"/\1/' || true
 }
 taken="$(grab_const BUILD_TAKEN)"; taken="${taken:---}"
 tests_n="$(grab_const TESTS_TOTAL)"; tests_n="${tests_n:-0}"
 
-# gen_build <BUILD_TAKEN> <TESTS_TOTAL> → escribe build.blood SOLO si difiere
+# gen_build <BUILD_TAKEN> <TESTS_TOTAL> → writes build.blood ONLY if it differs
 gen_build() {
     local t="$1" n="$2" tmp
     tmp="$(mktemp)"
@@ -59,8 +59,8 @@ else
     echo "build.blood: al día ($bd $gh · $tests_n tests)"
 fi
 
-# 0c. Gates (BLOODLINE-024) — la puerta del deploy: check + test + lint.
-#     El nº de tests que salga acá es el que viaja al MOTD.
+# 0c. Gates (BLOODLINE-024) — the deploy gate: check + test + lint.
+#     The test count that comes out here is the one that travels to the MOTD.
 blood check >/dev/null
 if ! tout="$(blood test 2>&1)"; then
     echo "FAIL: blood test" >&2; printf '%s\n' "$tout" >&2; exit 1
@@ -79,9 +79,9 @@ if [ "$tests_fresh" != "$tests_n" ]; then
 fi
 echo "gates: check ✓ · test $tests_n ✓ · lint ✓"
 
-# 1. Build — solo si hay fuentes más nuevas que el binario. Mide la
-#    compilación y la sella en build.blood (bucket estable, sin drift); si el
-#    sello cambió se recompila una vez para que el binario lo lleve dentro.
+# 1. Build — only if sources are newer than the binary. It measures the
+#    compilation and seals it in build.blood (stable bucket, no drift); if the
+#    seal changed it recompiles once so the binary carries it inside.
 mkdir -p dist
 if [ ! -x dist/ichor-ircd ] || [ -n "$(find . -name '*.blood' -newer dist/ichor-ircd -print -quit)" ]; then
     t0=$(date +%s%N)
@@ -100,7 +100,7 @@ else
     echo "build: binario fresco, skip"
 fi
 
-# 2. Unidades systemd — instalar SOLO si difieren del repo (drift detection)
+# 2. systemd units — install ONLY if they differ from the repo (drift detection)
 install_unit() {
     local name="$1"
     local src="$2"
@@ -117,7 +117,7 @@ install_unit() {
 install_unit bloodline-ircd.service deploy/systemd/bloodline-ircd.service
 install_unit thelounge-bloodline.service deploy/systemd/thelounge-bloodline.service
 
-# 3. Config de theLounge — misma regla (repo = fuente de verdad)
+# 3. theLounge config — same rule (repo = source of truth)
 if ! cmp -s deploy/thelounge/config.js "$HOME/.thelounge-bloodline/config.js" 2>/dev/null; then
     mkdir -p "$HOME/.thelounge-bloodline"
     cp deploy/thelounge/config.js "$HOME/.thelounge-bloodline/config.js"
@@ -127,7 +127,7 @@ else
     echo "lounge: config sin cambios"
 fi
 
-# 4. Aplicar — daemon-reload siempre (barato); restart solo si changed
+# 4. Apply — daemon-reload always (cheap); restart only if changed
 systemctl --user daemon-reload
 systemctl --user enable bloodline-ircd.service thelounge-bloodline.service >/dev/null 2>&1
 if [ "$changed" -eq 1 ]; then
@@ -139,7 +139,7 @@ else
 fi
 sleep 3
 
-# 5. Health checks — siempre, aunque no haya cambiado nada
+# 5. Health checks — always, even if nothing changed
 fail=0
 if ! systemctl --user is-active --quiet bloodline-ircd; then
     echo "FAIL: bloodline-ircd inactivo" >&2; fail=1

@@ -1,11 +1,11 @@
 namespace ircv32
 
-// ── BLOODLINE-028 — ops / voices / topic / modos / kick ──────────────────
-// La superficie que el MOTD y el README prometen: +o/+v reales, topic con
-// candado +t, +n/+m/+i aplicados y KICK con permiso.
+// ── BLOODLINE-028 — ops / voices / topic / modes / kick ──────────────────
+// The surface the MOTD and the README promise: real +o/+v, topic with
+// +t lock, +n/+m/+i enforced and KICK with permission.
 //
-// Los helpers viven en `testkit_tests.blood` (t_all/t_to/t_has/t_find/t_reg/
-// t_join) — NO se redeclaran acá ni en los tests generados.
+// The helpers live in `testkit_tests.blood` (t_all/t_to/t_has/t_find/t_reg/
+// t_join) — NOT redeclared here nor in the generated tests.
 
 // ── ops ──────────────────────────────────────────────────────────────────
 
@@ -15,7 +15,7 @@ test "ops: primer entrante queda con +o y el canal lo anuncia" {
     t_reg(mut sv, 1, "ada")?
     let o: Vec<(u64, str)> = t_join(mut sv, 1, "#c")?
     assert t_has(o, "MODE #c +o ada")
-    // 353 del que entra lo lista con @
+    // the joiner's 353 lists them with @
     assert t_find(o, 1, "353").contains("@ada")
 }
 
@@ -28,7 +28,7 @@ test "ops: el segundo entrante NO es op y lo ve el 353 del otro" {
     let o1: Vec<(u64, str)> = t_join(mut sv, 1, "#c")?
     assert t_has(o1, "MODE #c +o ada")
     let o2: Vec<(u64, str)> = t_join(mut sv, 2, "#c")?
-    // bob no recibe MODE +o y su 353 lo lista sin prefijo
+    // bob doesn't get MODE +o and his 353 lists him without prefix
     assert !t_has(o2, "+o bob")
     assert t_find(o2, 2, "353").contains("@ada bob")
 }
@@ -57,9 +57,9 @@ test "ops: op da voice, el broadcast llega a todos y el 353 lo muestra" {
     assert t_has(o, "MODE #c +v bob")
     let names: Vec<str> = t_to(o, 2)
     assert names.len() > 0
-    // el propio bob ve su cambio de modo
+    // bob himself sees his mode change
     assert t_find(o, 2, "MODE #c +v bob").len() > 0
-    // y el NAMES posterior lo lista con +
+    // and the later NAMES lists him with +
     let n2: Vec<(u64, str)> = t_all(mut sv, 2, "NAMES #c")?
     assert t_find(n2, 2, "353").contains("+bob")
 }
@@ -74,10 +74,10 @@ test "ops: op promueve a otro op y puede sacarlo con KICK" {
     let _ = t_join(mut sv, 2, "#c")?
     let o: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c +o bob")?
     assert t_has(o, "MODE #c +o bob")
-    // bob ya es op → no lo puede patear ni ada (regla: no se patea a un op)
+    // bob is already op → ada can't kick him either (rule: ops aren't kicked)
     let k: Vec<(u64, str)> = t_all(mut sv, 2, "KICK #c ada :fuera")?
     assert t_find(k, 2, "482").len() > 0
-    // y ada tampoco a bob
+    // nor ada to bob
     let k2: Vec<(u64, str)> = t_all(mut sv, 1, "KICK #c bob :fuera")?
     assert t_find(k2, 1, "482").len() > 0
 }
@@ -92,12 +92,12 @@ test "ops: KICK real saca al usuario y deja de recibir mensajes" {
     let _ = t_join(mut sv, 2, "#c")?
     let k: Vec<(u64, str)> = t_all(mut sv, 1, "KICK #c bob :spam")?
     assert t_has(k, "KICK #c bob :spam")
-    // el que lo recibió es el canal entero (bob incluido)
+    // who received it is the whole channel (bob included)
     assert t_find(k, 2, "KICK #c bob").len() > 0
-    // bob ya no está en el canal: +n lo bloquea con 404
+    // bob is no longer in the channel: +n blocks him with 404
     let p: Vec<(u64, str)> = t_all(mut sv, 2, "PRIVMSG #c :todavia aca?")?
     assert t_find(p, 2, "404").len() > 0
-    // y su NAMES ya no lo lista
+    // and NAMES no longer lists him
     let n: Vec<(u64, str)> = t_all(mut sv, 1, "NAMES #c")?
     assert !t_find(n, 1, "353").contains("bob")
 }
@@ -112,10 +112,10 @@ test "ops: KICK de no-op → 482 y de fuera del canal → 442" {
     t_reg(mut sv, 3, "carol")?
     let _ = t_join(mut sv, 1, "#c")?
     let _ = t_join(mut sv, 2, "#c")?
-    // carol no está en el canal
+    // carol is not in the channel
     let k: Vec<(u64, str)> = t_all(mut sv, 3, "KICK #c bob :x")?
     assert t_find(k, 3, "442").len() > 0
-    // bob está pero no es op
+    // bob is in but is not op
     let k2: Vec<(u64, str)> = t_all(mut sv, 2, "KICK #c ada :x")?
     assert t_find(k2, 2, "482").len() > 0
 }
@@ -132,19 +132,19 @@ test "ops: TOPIC lo setea solo un op, el resto ve 482 y el join lo hereda" {
     t_reg(mut sv, 3, "carol")?
     let _ = t_join(mut sv, 1, "#c")?
     let _ = t_join(mut sv, 2, "#c")?
-    // no-op no puede
+    // a non-op can't
     let t: Vec<(u64, str)> = t_all(mut sv, 2, "TOPIC #c :quiero")?
     assert t_find(t, 2, "482").len() > 0
-    // sí, sin topic todavía
+    // yes, no topic yet
     let q: Vec<(u64, str)> = t_all(mut sv, 2, "TOPIC #c")?
     assert t_find(q, 2, "331").len() > 0
-    // el op sí
+    // the op can
     let s: Vec<(u64, str)> = t_all(mut sv, 1, "TOPIC #c :bienvenidos")?
     assert t_has(s, "TOPIC #c :bienvenidos")
-    // consulta → 332 con el texto
+    // query → 332 with the text
     let q2: Vec<(u64, str)> = t_all(mut sv, 2, "TOPIC #c")?
     assert t_find(q2, 2, "332").contains("bienvenidos")
-    // el que entra después lo recibe en el burst (332, no 331)
+    // whoever joins later receives it in the burst (332, not 331)
     let b: Vec<(u64, str)> = t_join(mut sv, 3, "#c")?
     assert t_find(b, 3, "331").len() == 0
     assert t_find(b, 3, "332").contains("bienvenidos")
@@ -163,7 +163,7 @@ test "ops: TOPIC de canal inexistente → 403; de no-miembro → 442" {
     assert t_find(t2, 2, "442").len() > 0
 }
 
-// ── modos +n / +m / +i y listas ──────────────────────────────────────────
+// ── modes +n / +m / +i and lists ─────────────────────────────────────────
 
 test "ops: +n bloquea a los de afuera con 404 y -n lo libera" {
     let sv: Server = server_new()
@@ -174,7 +174,7 @@ test "ops: +n bloquea a los de afuera con 404 y -n lo libera" {
     let _ = t_join(mut sv, 1, "#c")?
     let p: Vec<(u64, str)> = t_all(mut sv, 2, "PRIVMSG #c :hola")?
     assert t_find(p, 2, "404").len() > 0
-    // el op apaga +n
+    // the op turns off +n
     let m: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c -n")?
     assert t_has(m, "MODE #c -n")
     let p2: Vec<(u64, str)> = t_all(mut sv, 2, "PRIVMSG #c :hola")?
@@ -191,13 +191,13 @@ test "ops: +m deja mudos a los sin voice (404) y el voice lo habilita" {
     let _ = t_join(mut sv, 2, "#c")?
     let m: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c +m")?
     assert t_has(m, "MODE #c +m")
-    // bob es miembro pero no voice → 404
+    // bob is a member but not voiced → 404
     let p: Vec<(u64, str)> = t_all(mut sv, 2, "PRIVMSG #c :escrito?")?
     assert t_find(p, 2, "404").len() > 0
-    // el op escribe igual
+    // the op writes anyway
     let p2: Vec<(u64, str)> = t_all(mut sv, 1, "PRIVMSG #c :yo si")?
     assert t_has(p2, "PRIVMSG #c :yo si")
-    // con voice bob escribe
+    // with voice bob writes
     let _ = t_all(mut sv, 1, "MODE #c +v bob")?
     let p3: Vec<(u64, str)> = t_all(mut sv, 2, "PRIVMSG #c :ahora si")?
     assert t_has(p3, "PRIVMSG #c :ahora si")
@@ -260,7 +260,7 @@ test "ops: sin op no se cambia ningún modo (482) y sin params → 461" {
     assert t_find(m2, 1, "461").len() > 0
 }
 
-// ── NICK / QUIT / WHO sobre el estado nuevo ──────────────────────────────
+// ── NICK / QUIT / WHO over the new state ─────────────────────────────────
 
 test "ops: cambio de NICK se anuncia en el canal y libera el nick viejo" {
     let sv: Server = server_new()
@@ -275,10 +275,10 @@ test "ops: cambio de NICK se anuncia en el canal y libera el nick viejo" {
     let n: Vec<(u64, str)> = t_all(mut sv, 1, "NICK adel")?
     assert t_has(n, "NICK :adel")
     assert t_find(n, 2, "NICK :adel").len() > 0
-    // el nick viejo quedó libre: carol puede tomarlo
+    // the old nick is free: carol can take it
     let n2: Vec<(u64, str)> = t_all(mut sv, 3, "NICK ada")?
     assert t_find(n2, 3, "433").len() == 0
-    // y el op sigue siendo op con el nick nuevo (el estado es por id)
+    // and the op is still op with the new nick (state is per id)
     let _ = t_all(mut sv, 1, "MODE #c +v bob")?
     let w: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c -v bob")?
     assert t_has(w, "MODE #c -v bob")
@@ -293,13 +293,13 @@ test "ops: QUIT limpia ops/voices y el canal vacío arranca de cero" {
     let _ = t_join(mut sv, 1, "#c")?
     let _ = t_join(mut sv, 2, "#c")?
     let _ = t_all(mut sv, 1, "MODE #c +v bob")?
-    // bob se va → el canal queda solo con ada (op)
+    // bob leaves → the channel is left with only ada (op)
     let q: Vec<(u64, str)> = t_all(mut sv, 2, "QUIT :me voy")?
     assert t_find(q, 1, "QUIT").len() > 0
-    // ada sale también → canal vacío
+    // ada leaves too → empty channel
     let _ = t_all(mut sv, 1, "PART #c")?
-    // alguien entra limpio → vuelve a ser op (no arrastra estado viejo).
-    // OJO: el QUIT borró a bob del registro → hay que volver a crearlo.
+    // someone joins fresh → becomes op again (no old state carried over).
+    // NOTE: the QUIT removed bob from the registry → he must be recreated.
     server_add_client(mut sv, 2)
     t_reg(mut sv, 2, "bob")?
     let j: Vec<(u64, str)> = t_join(mut sv, 2, "#c")?
@@ -324,7 +324,7 @@ test "ops: WHO de canal marca @ y + en los flags" {
     while i < w.len() {
         let l: str = w[i].1.clone()
         if w[i].0 == 1 && l.contains("352") && l.contains("ada") {
-            // flags "H@" para el op
+            // "H@" flags for the op
             if l.contains("H@") {
                 saw_op = true
             }

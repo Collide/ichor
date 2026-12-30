@@ -10,3 +10,10 @@
 
 # Config local de L0KL (registry de servicios/puertos)
 l0kl.json
+
+# Estado local de audit06 + reportes internos (nunca publicar)
+.audit06/
+audit06.yaml
+benchmarks/REPORT-*.md
+*.log
+*.bak*

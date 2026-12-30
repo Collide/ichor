@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Barrido de errores de USO — BLOODLINE-025.
+"""Sweep of USAGE errors — BLOODLINE-025.
 
-Manda el handshake + bateria de comandos que mandan clientes reales
-(theLounge / irc-framework, Halloy) y reporta:
+Sends the handshake + battery of commands that real clients send
+(theLounge / irc-framework, Halloy) and reports:
   - 421 unknown command
-  - cualquier 4xx/5xx
-  - respuestas ausentes (timeout) por comando esperado
+  - any 4xx/5xx
+  - missing (timeout) responses per expected command
 """
 import socket
 import sys
@@ -15,7 +15,7 @@ HOST = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 34122
 
 BATTERY = [
-    # (descripcion, comando)
+    # (description, command)
     ("ISUPPORT/MODE propio", "MODE probeuser"),
     ("ISON", "ISON probeuser"),
     ("USERHOST", "USERHOST probeuser"),
@@ -77,7 +77,7 @@ def send(sock, line):
 
 def main():
     s = socket.create_connection((HOST, PORT), timeout=5)
-    # handshake estilo theLounge / irc-framework
+    # theLounge / irc-framework style handshake
     send(s, "CAP LS 302")
     send(s, "NICK probeuser")
     send(s, "USER probeuser 0 * :Probe User")
@@ -86,7 +86,7 @@ def main():
     send(s, "CAP END")
     print("=== CAP END ===")
     print(recv_all(s, 1.0).rstrip())
-    # CAP REQ de los caps que piden theLounge/Halloy
+    # CAP REQ of the caps theLounge/Halloy request
     send(s, "CAP REQ :server-time message-tags echo-message multi-prefix labeled-response batch cap-notify")
     print("=== CAP REQ ===")
     print(recv_all(s, 1.0).rstrip())

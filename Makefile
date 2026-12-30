@@ -4,6 +4,18 @@ export PATH := $(HOME)/.blood/bin:$(PATH)
 SEEDS ?= 512
 CORPUS ?= ../irc/laboratory/harness/seeds
 
+## health: snapshot de salud del repo (gates + cobertura + ledger + binario)
+##         — una sola salida para pegar en docs/README o en un status report
+health:
+	@echo "== ichor health · $$(date -u +%F) =="
+	@export PATH="$(HOME)/.blood/bin:$$PATH"; \
+	blood check >/dev/null 2>&1 && echo "check: ok" || echo "check: FAIL"; \
+	blood test 2>&1 | grep -oE "picked=[0-9]+ .*failed=[0-9]+" | head -1; \
+	blood lint 2>&1 | tail -1
+	@python3 scripts/coverage_inventory.py 2>/dev/null | grep -E "^\*\*implemented"
+	@echo "ledger: $$(wc -l < benchmarks/ledger.jsonl) corridas · ultima $$(tail -1 benchmarks/ledger.jsonl | python3 -c 'import json,sys; print(json.load(sys.stdin).get("ts","?"))' 2>/dev/null || echo '?')"
+	@echo "binary: $$(stat -c %s dist/ichor-ircd 2>/dev/null || echo '?') bytes"
+
 ## coverage: inventario de comandos upstream (UnrealIRCd) vs ichor (BLOODLINE-027)
 coverage:
 	python3 scripts/coverage_inventory.py

@@ -29,7 +29,17 @@ make lab-up       # server + web client up → http://127.0.0.1:34242
 make health       # one-shot snapshot: gates + coverage + ledger + binary size
 ```
 
-Connect any IRC client to `127.0.0.1:34122` (no TLS) — it speaks real IRC.
+It speaks real IRC on whatever port you bind:
+
+| Port | Protocol | What it is |
+|---|---|---|
+| **6667** | plaintext | the standard client port (RFC 2812) — what a real network advertises to clients |
+| **6697** | TLS | the conventional TLS client port; terminate TLS in front of Ichor (nginx/stream) |
+| **34122** | plaintext | the local demo this repo starts with `make lab-up` — an unprivileged port, no root needed |
+| — | S2S | server linking arrives with federation (not implemented yet) |
+
+Point any IRC client at one of those and you get the full flow:
+registration, CAP negotiation, JOIN, channel state with ops/voices, PRIVMSG.
 
 ## Standards
 

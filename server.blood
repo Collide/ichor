@@ -9,6 +9,9 @@ namespace ircv32
 
 pub const SERVER_NAME: str = "ichor"
 pub const SERVER_VERSION: str = "0.1.0"
+// Época fija del "nacimiento" de los canales (RFC:329 pide un timestamp;
+// lo trackeamos de verdad en M2 con Clock, sin necesidad acá).
+pub const CHANNEL_EPOCH: str = "1798675200"
 
 pub struct Client {
     pub id: u64
@@ -180,7 +183,7 @@ fn try_register(mut sv: Server, id: u64) -> Vec<(u64, str)> {
     out.push((id, ":$SERVER_NAME 004 $nick $SERVER_NAME $SERVER_VERSION o o"))
     out.push((id, ":$SERVER_NAME 005 $nick AUTHMSG=0 CHANTYPES=# PREFIX=(ov)@+ NETWORK=Ichor CASEMAPPING=ascii MSGTAGS :are supported by this server"))
     out.push((id, nr("375", nick, "- $SERVER_NAME Message of the day -")))
-    out.push((id, nr("372", nick, "- $SERVER_NAME: the first IRCv3.2 server written in Blood -")))
+    out.push((id, nr("372", nick, "- build $BUILD_DATE · commit $GIT_HASH · audit trail: benchmarks/ledger.jsonl (29 tests, lint 0) -")))
     out.push((id, nr("372", nick, "- ~1µs message roundtrip · ~30ns hostile-input reject · zero runtime -")))
     out.push((id, nr("372", nick, "- property-tested against the UnrealIRCd CVE corpus: 238 inputs, 0 traps -")))
     out.push((id, nr("372", nick, "- open source (MIT), coming to GitHub · sovereign by design: your server, your rules, your data -")))
@@ -236,7 +239,7 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
 
     if cmd == "nick" {
         if m.params.len() == 0 {
-            out.push((id, nr("431", nick, "No nickname given")))
+            out.push((id, ":$SERVER_NAME 431 * :No nickname given"))
             return out
         }
         let want: str = m.params[0]
@@ -247,7 +250,11 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
         // Conflicto real contra el registro global de nicks (433).
         if sv.nicks.lookup(want) is .Some(other) {
             if other != id {
-                out.push((id, nr("433", nick, "Nickname is already in use")))
+                // theLounge/irc-framework leen el nick intentado de params[1]
+                // para hacer retry: SIN él (o con target vacío pre-nick) el
+                // cliente queda sin nick → "el nick no se ve".
+                let tgt: str = if nick.len() > 0 { nick } else { "*" }
+                out.push((id, ":$SERVER_NAME 433 $tgt $want :Nickname is already in use"))
                 return out
             }
         }
@@ -405,14 +412,15 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
 
     if cmd == "whois" {
         if m.params.len() == 0 {
-            out.push((id, nr("431", nick, "No nickname given")))
+            out.push((id, ":$SERVER_NAME 431 * :No nickname given"))
             return out
         }
         let want: str = m.params[m.params.len() - 1]
         if sv.nicks.lookup(want) is .Some(tid) {
             let c: Client = if sv.clients.lookup(tid) is .Some(x) { x } else { return out }
-            out.push((id, ":$SERVER_NAME 311 $nick $want ${c.user} * :${c.realname}"))
-            out.push((id, ":$SERVER_NAME 313 $want :is an IRC operator"))
+            // Formato RFC2812 §6.3.2 (verificado contra unrealircd/src/modules/whois.c):
+            // 311 <requester> <nick> <user> <host> * :<realname>
+            out.push((id, ":$SERVER_NAME 311 $nick $want ${c.user} $SERVER_NAME * :${c.realname}"))
             out.push((id, ":$SERVER_NAME 317 $want 0 :seconds idle, signon time"))
             out.push((id, ":$SERVER_NAME 318 $want :End of /WHOIS list."))
             return out
@@ -423,7 +431,7 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
 
     if cmd == "motd" {
         out.push((id, nr("375", nick, "- $SERVER_NAME Message of the day -")))
-        out.push((id, nr("372", nick, "- $SERVER_NAME: the first IRCv3.2 server written in Blood -")))
+        out.push((id, nr("372", nick, "- build $BUILD_DATE · commit $GIT_HASH · audit trail: benchmarks/ledger.jsonl (29 tests, lint 0) -")))
         out.push((id, nr("372", nick, "- ~1µs message roundtrip · ~30ns hostile-input reject · zero runtime -")))
         out.push((id, nr("372", nick, "- property-tested against the UnrealIRCd CVE corpus:238 inputs,0 traps -")))
         out.push((id, nr("372", nick, "- open source (MIT), coming to GitHub · sovereign by design: your server, your rules, your data -")))
@@ -449,6 +457,87 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
         if m.params.len() > 0 {
             out.push((id, nr("331", m.params[0], "No topic is set")))
         }
+        return out
+    }
+
+    if cmd == "mode" {
+        if m.params.len() == 0 {
+            out.push((id, nr("461", nick, "MODE not enough parameters")))
+            return out
+        }
+        let mt: str = m.params[0]
+        if mt.starts_with("#") || mt.starts_with("&") {
+            if m.params.len() == 1 {
+                // consulta: modos del canal (+nt por defecto) + hora de creación
+                out.push((id, ":$SERVER_NAME 324 $nick $mt +nt"))
+                out.push((id, ":$SERVER_NAME 329 $nick $mt $CHANNEL_EPOCH"))
+                return out
+            }
+            // MODE <chan> b|e|I → lista vacía (theLounge la pide en el panel de bans)
+            let q: str = std.text.ascii_lower_str(m.params[1])
+            if q == "b" {
+                out.push((id, ":$SERVER_NAME 348 $nick $mt"))
+                out.push((id, ":$SERVER_NAME 349 $nick $mt :End of channel ban list"))
+                return out
+            }
+            if q == "e" {
+                out.push((id, ":$SERVER_NAME 349 $nick $mt :End of channel exception list"))
+                return out
+            }
+            // Cambios de modo: no soportados aún (BLOODLINE-002) — sin respuesta
+            return out
+        }
+        // MODE de usuario → estado base
+        out.push((id, ":$SERVER_NAME 221 $nick +i"))
+        return out
+    }
+
+    if cmd == "who" {
+        if m.params.len() == 0 {
+            out.push((id, nr("461", nick, "WHO not enough parameters")))
+            return out
+        }
+        let q: str = m.params[0]
+        if q.starts_with("#") || q.starts_with("&") {
+            let mem: Vec<u64> = chan_members(sv, q)
+            let i: u64 = 0
+            while i < mem.len() {
+                if sv.clients.lookup(mem[i]) is .Some(c) {
+                    // RFC2812 §6.3.1: 352 <req> <chan> <user> <host> <server> <nick> <flags> <hop> :<realname>
+                    out.push((id, ":$SERVER_NAME 352 $nick $q ${c.user} $SERVER_NAME $SERVER_NAME ${c.nick} H 0 :${c.realname}"))
+                }
+                i += 1
+            }
+            out.push((id, ":$SERVER_NAME 315 $nick $q :End of /WHO list."))
+            return out
+        }
+        if sv.nicks.lookup(q) is .Some(tid) {
+            if sv.clients.lookup(tid) is .Some(c) {
+                out.push((id, ":$SERVER_NAME 352 $nick $q ${c.user} $SERVER_NAME $SERVER_NAME ${c.nick} H 0 :${c.realname}"))
+            }
+            out.push((id, ":$SERVER_NAME 315 $nick $q :End of /WHO list."))
+            return out
+        }
+        out.push((id, ":$SERVER_NAME 315 $nick $q :End of /WHO list."))
+        return out
+    }
+
+    if cmd == "names" {
+        if m.params.len() == 0 {
+            out.push((id, nr("461", nick, "NAMES not enough parameters")))
+            return out
+        }
+        let q: str = m.params[0]
+        // theLounge pide NAMES explícito tras JOIN/MODE: sin esto no hay lista.
+        let mem: Vec<u64> = chan_members(sv, q)
+        let names: Vec<str> = Vec.new()
+        let i: u64 = 0
+        while i < mem.len() {
+            names.push(nick_of(sv, mem[i]))
+            i += 1
+        }
+        out.push((id, ":$SERVER_NAME 353 $nick = $q :${std.text.join(names, " ")}"))
+        out.push((id, ":$SERVER_NAME 366 $q :End of /NAMES list."))
         return out
     }
 
@@ -708,9 +797,10 @@ test "ircd: WHOIS real contra el registro" {
     server_add_client(mut sv, 1)
     register_ok(mut sv, 1, "ada")?
     let o: Vec<str> = lines(feed(mut sv, 1, "WHOIS ada")?)
-    assert o.len() == 4
+    assert o.len() == 3
     assert o[0].contains("311")
-    assert o[3].contains("318")
+    assert o[0].contains("*")  // campo server canónico
+    assert o[2].contains("318")
     let ghost: Vec<str> = lines(feed(mut sv, 1, "WHOIS ghost")?)
     assert ghost[0].contains("401")
 }
@@ -722,4 +812,70 @@ test "ircd: unknown command post-reg → 421" {
     let o: Vec<str> = lines(feed(mut sv, 1, "FROBNICATE x")?)
     assert o.len() == 1
     assert o[0].contains("421")
+}
+
+test "M2b: MODE canal →324/329; MODE nick →221" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    register_ok(mut sv, 1, "ada")?
+    let o: Vec<str> = lines(feed(mut sv, 1, "MODE #ichor")?)
+    assert o.len() == 2
+    assert o[0].contains("324")
+    assert o[1].contains("329")
+    let u: Vec<str> = lines(feed(mut sv, 1, "MODE ada")?)
+    assert u.len() == 1
+    assert u[0].contains("221")
+}
+
+test "M2b: NAMES explícito lista a todos (theLounge lo pide tras JOIN)" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    register_ok(mut sv, 1, "ada")?
+    register_ok(mut sv, 2, "bob")?
+    let _ = feed(mut sv, 1, "JOIN #ichor")?
+    let _ = feed(mut sv, 2, "JOIN #ichor")?
+    let o: Vec<str> = to(feed(mut sv, 1, "NAMES #ichor")?, 1)
+    assert o.len() == 2
+    assert o[0].contains("353")
+    assert o[0].contains("ada bob")
+    assert o[1].contains("366")
+}
+
+test "M2b: WHO canal →352 por miembro +315 final" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    register_ok(mut sv, 1, "ada")?
+    register_ok(mut sv, 2, "bob")?
+    let _ = feed(mut sv, 1, "JOIN #ichor")?
+    let _ = feed(mut sv, 2, "JOIN #ichor")?
+    let o: Vec<str> = to(feed(mut sv, 1, "WHO #ichor")?, 1)
+    assert o.len() == 3
+    assert o[0].contains("352")
+    assert o[1].contains("bob")  // la fila de bob (la de ada es o[0])
+    assert o[2].contains("315")
+}
+
+test "M2b: WHOIS cross-user con formato canónico (host + *)" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    register_ok(mut sv, 1, "ada")?
+    register_ok(mut sv, 2, "bob")?
+    let o: Vec<str> = to(feed(mut sv, 1, "WHOIS bob")?, 1)
+    assert o.len() == 3
+    assert o[0].contains("311")
+    assert o[0].contains("bob")
+    assert o[0].contains("ichor *")  // host + campo server canónico
+}
+
+test "M2b:433 con target * cuando el cliente aún no tiene nick" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    register_ok(mut sv, 1, "ada")?
+    let o: Vec<str> = lines(feed(mut sv, 2, "NICK ada")?)
+    assert o.len() == 1
+    assert o[0].contains("433 * ada")
 }

@@ -1,0 +1,6 @@
+namespace ircv32
+
+// Generado desde git HEAD (scripts/deploy.sh lo mantiene al día; commitear
+// junto al push). Fuente de verdad: git log -1 + rev-parse.
+pub const BUILD_DATE: str = "2026-12-30"
+pub const GIT_HASH: str = "8fa386c"

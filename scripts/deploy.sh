@@ -22,6 +22,22 @@ if [ "$free" -lt 8 ]; then
 fi
 echo "disco: ${free}G libres ✓"
 
+# 0b. build.blood derivado de git HEAD (mismo HEAD → mismo contenido → sin drift)
+if git rev-parse --git-dir >/dev/null 2>&1; then
+    bd="$(git log -1 --format=%cs)"
+    gh="$(git rev-parse --short HEAD)"
+    tmpb="$(mktemp)"
+    printf 'namespace ircv32\n\n// Generado desde git HEAD (scripts/deploy.sh lo mantiene al día; commitear\n// junto al push). Fuente de verdad: git log -1 + rev-parse.\npub const BUILD_DATE: str = "%s"\npub const GIT_HASH: str = "%s"\n' "$bd" "$gh" > "$tmpb"
+    if ! cmp -s "$tmpb" build.blood; then
+        cp "$tmpb" build.blood
+        changed=1
+        echo "build.blood: regenerado ($bd $gh)"
+    else
+        echo "build.blood: al día ($bd $gh)"
+    fi
+    rm -f "$tmpb"
+fi
+
 # 1. Build — solo si hay fuentes más nuevas que el binario
 mkdir -p dist
 if [ ! -x dist/ichor-ircd ] || [ -n "$(find . -name '*.blood' -newer dist/ichor-ircd -print -quit)" ]; then

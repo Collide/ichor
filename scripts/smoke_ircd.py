@@ -107,6 +107,17 @@ try:
 except socket.timeout:
     pass
 
+print("  >> alice: flujo theLounge (MODE + NAMES + WHO + WHOIS cross-user)")
+alice.sendall(b"MODE #ichor\r\nNAMES #ichor\r\nWHO #ichor\r\nWHOIS bob\r\n")
+_t.sleep(0.8)
+alice.settimeout(3.0)
+flow = alice.recv(65536).decode(errors="replace")
+print(f"  << {flow.strip()[:400]}")
+assert "324" in flow, f"MODE sin324: {flow!r}"
+assert "353" in flow and "bob" in flow, f"NAMES sin lista de nicks: {flow!r}"
+assert "352" in flow, f"WHO sin352: {flow!r}"
+assert "311" in flow and "bob" in flow, f"WHOIS sin311: {flow!r}"
+
 print("  >> alice: PRIVMSG #ichor :hola bob")
 alice.sendall(b"PRIVMSG #ichor :hola bob\r\n")
 _t.sleep(0.6)

@@ -1,0 +1,210 @@
+namespace ircv32
+
+// ── Registro + CAP + MOTD (BLOODLINE / bench) ───────────────────────────
+// Usa helpers compartidos de testkit_tests.blood: t_all/t_to/t_has/t_find/t_reg/t_join.
+
+// ── CAP ─────────────────────────────────────────────────────────────────
+
+test "cap: LS 302 anuncia caps soportadas" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let o: Vec<(u64, str)> = t_all(mut sv, 1, "CAP LS 302")?
+    // una sola línea de anuncio CAP * LS :...
+    let ls: str = t_find(o, 1, "CAP * LS")
+    assert ls.len() > 0
+    assert ls.starts_with("CAP * LS :")
+    assert ls.contains("multi-prefix")
+    assert ls.contains("echo-message")
+    assert ls.contains("message-tags")
+    assert ls.contains("server-time")
+    // no debe gatillar registro por sí solo
+    assert !t_has(o, " 001 ")
+}
+
+test "cap: REQ con set completo se ACKea entero (y habilita caps)" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let _ = t_all(mut sv, 1, "CAP LS 302")?
+    let o: Vec<(u64, str)> = t_all(mut sv, 1, "CAP REQ :multi-prefix echo-message message-tags server-time")?
+    // un solo ACK que contiene todo el set pedido
+    let ack: str = t_find(o, 1, "CAP * ACK")
+    assert ack.starts_with("CAP * ACK :")
+    assert ack.contains("multi-prefix")
+    assert ack.contains("echo-message")
+    assert ack.contains("message-tags")
+    assert ack.contains("server-time")
+    // sin NAK mezclado
+    assert !t_has(o, "CAP * NAK")
+}
+
+test "cap: END gatea el 001 (NICK+USER antes de END no registran)" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let ls: Vec<(u64, str)> = t_all(mut sv, 1, "CAP LS 302")?
+    assert !t_has(ls, " 001 ")
+
+    let n: Vec<(u64, str)> = t_all(mut sv, 1, "NICK ada")?
+    assert !t_has(n, " 001 ")
+    let u: Vec<(u64, str)> = t_all(mut sv, 1, "USER ada 0 * :Ada Lovelace")?
+    // negociación abierta (END pendiente) => todavía no hay bienvenida
+    assert !t_has(u, " 001 ")
+    assert !t_has(u, " 005 ")
+
+    let e: Vec<(u64, str)> = t_all(mut sv, 1, "CAP END")?
+    assert t_has(e, " 001 ")
+    assert t_has(e, " 005 ")
+    assert t_has(e, " 376 ")
+}
+
+test "registro sin CAP: NICK+USER produce bienvenida" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let n: Vec<(u64, str)> = t_all(mut sv, 1, "NICK bob")?
+    assert !t_has(n, " 001 ")
+    let u: Vec<(u64, str)> = t_all(mut sv, 1, "USER bob 0 * :Bob")?
+    assert t_has(u, " 001 ")
+    assert t_has(u, " 376 ")
+}
+
+// ── 001-005 burst ───────────────────────────────────────────────────────
+
+test "registro: burst 001-005 con tokens 005 valorizados y sin token pelado" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let _n: Vec<(u64, str)> = t_all(mut sv, 1, "NICK carol")?
+    let u: Vec<(u64, str)> = t_all(mut sv, 1, "USER carol 0 * :Carol")?
+    let all: Vec<(u64, str)> = Vec.new()
+    let i: u64 = 0
+    while i < u.len() {
+        all.push(u[i].clone())
+        i += 1
+    }
+    // 001-004 presentes
+    assert t_has(all, " 001 carol :Welcome")
+    let r2: str = t_find(all, 1, " 002 ")
+    assert r2.contains("carol")
+    assert r2.contains("ichor")
+    let r3: str = t_find(all, 1, " 003 ")
+    assert r3.contains("carol")
+    let r4: str = t_find(all, 1, " 004 ")
+    assert r4.contains("carol")
+    assert r4.contains("ichor")
+
+    // 005: todos los tokens clave llevan valor (KEY=VALUE), ninguno pelado
+    let is5: str = t_find(all, 1, " 005 ")
+    assert is5.len() > 0
+    assert is5.contains("CHANTYPES=#")
+    assert is5.contains("CHANMODES=,,,imnt")
+    assert is5.contains("PREFIX=(ov)@+")
+    assert is5.contains("STATUSMSG=@+")
+    assert is5.contains("MODES=4")
+    assert is5.contains("NICKLEN=30")
+    assert is5.contains("NETWORK=Ichor")
+    assert is5.contains("CASEMAPPING=ascii")
+    // ningún token clave aparece como bare (sin '=') — chequeo por " KEY " / " KEY:"
+    // La forma segura: asegurar que la forma "KEY=" está y que no hay " CHANTYPES " suelto
+    // (la línea sí contiene "CHANTYPES=#" así que no está pelado). Verificamos ausencia de
+    // patrones " CHANTYPES :" / " CHANTYPES " que indicarían bare token antes del trailing.
+    assert !is5.contains(" CHANTYPES :")
+    assert !is5.contains(" CHANMODES :")
+    assert !is5.contains(" PREFIX :")
+    assert !is5.contains(" STATUSMSG :")
+    assert !is5.contains(" MODES :")
+    assert !is5.contains(" NICKLEN :")
+    assert !is5.contains(" NETWORK :")
+    assert !is5.contains(" CASEMAPPING :")
+    // además ningún token conocido aparece sin '=' inmediatamente después de su nombre
+    // (si estuviera pelado, contendría " CHANTYPES " pero no "CHANTYPES="; ya vimos que sí)
+    // chequeo explícito: split por espacios y confirmar que los tokens de interés tienen '='
+    // (lo hacemos manualmente sobre los conocidos)
+    assert is5.contains("CHANTYPES=")
+    assert is5.contains("CHANMODES=")
+    assert is5.contains("PREFIX=")
+    assert is5.contains("STATUSMSG=")
+    assert is5.contains("MODES=")
+    assert is5.contains("NICKLEN=")
+    assert is5.contains("NETWORK=")
+    assert is5.contains("CASEMAPPING=")
+}
+
+// ── MOTD ────────────────────────────────────────────────────────────────
+
+fn motd_lines(v: Vec<(u64, str)>, id: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i].0 == id {
+            let l: str = v[i].1.clone()
+            if l.contains(" 375 ") || l.contains(" 372 ") || l.contains(" 376 ") {
+                out.push(l)
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+test "motd: burst 375/372/376 idéntico a /MOTD y sello de build con commit+compile" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let _ = t_all(mut sv, 1, "NICK motduser")?
+    let reg: Vec<(u64, str)> = t_all(mut sv, 1, "USER motduser 0 * :Motd User")?
+
+    let burst: Vec<str> = motd_lines(reg, 1)
+    assert burst.len() > 0
+    // estructura: 375, luego >=1 372, luego 376
+    assert burst[0].contains(" 375 ")
+    assert burst[burst.len() - 1].contains(" 376 ")
+    // al menos una línea 372
+    let has372: bool = false
+    let j: u64 = 0
+    while j < burst.len() {
+        if burst[j].contains(" 372 ") {
+            has372 = true
+        }
+        j += 1
+    }
+    assert has372
+
+    // mismo contenido y mismo orden que /MOTD explícito
+    let motd: Vec<(u64, str)> = t_all(mut sv, 1, "MOTD")?
+    let explicit: Vec<str> = motd_lines(motd, 1)
+    assert explicit.len() == burst.len()
+    let k: u64 = 0
+    while k < burst.len() {
+        assert burst[k] == explicit[k]
+        k += 1
+    }
+
+    // el sello de build (primer 372) contiene commit y compile
+    let stamp: str = burst[1]
+    assert stamp.contains(" 372 ")
+    assert stamp.contains("commit ")
+    assert stamp.contains("compile ")
+    // valores reales del build incrustado
+    assert stamp.contains(GIT_HASH)
+    assert stamp.contains(BUILD_TAKEN)
+}
+
+// ── PING / PONG pre-registro ────────────────────────────────────────────
+
+test "ping antes del registro responde PONG; PONG se ignora" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+
+    // PING antes de estar registrado -> PONG con el token
+    let p: Vec<(u64, str)> = t_all(mut sv, 1, "PING :abc123")?
+    assert t_has(p, "PONG :abc123")
+    // no debe emitir numerics de error/registro
+    assert !t_has(p, " 451 ")
+    assert !t_has(p, " 001 ")
+
+    // PONG se ignora silenciosamente (sin respuesta)
+    let pong: Vec<(u64, str)> = t_all(mut sv, 1, "PONG :abc123")?
+    assert pong.len() == 0
+
+    // y la conexión aún puede registrarse normalmente después
+    let _ = t_all(mut sv, 1, "NICK pinger")?
+    let u: Vec<(u64, str)> = t_all(mut sv, 1, "USER pinger 0 * :Pinger")?
+    assert t_has(u, " 001 ")
+}

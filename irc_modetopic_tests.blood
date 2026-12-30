@@ -1,0 +1,239 @@
+namespace ircv32
+
+// ── BLOODLINE (modos + topic) — cobertura solicitada ─────────────────────
+// Usa los helpers compartidos de testkit_tests.blood (t_all/t_to/t_has/
+// t_find/t_reg/t_join). NO se redeclaran acá.
+
+// ── +o / +v: grant, revoke, broadcast, errores ───────────────────────────
+
+test "mode: +o concedido se broadcastea a todo el canal como :nick MODE #c +o target" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    let _ = t_join(mut sv, 1, "#c")?
+    let _ = t_join(mut sv, 2, "#c")?
+    let o: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c +o bob")?
+    // broadcast al canal: lo ve el op y también el target
+    assert t_find(o, 1, "MODE #c +o bob").len() > 0
+    assert t_find(o, 2, "MODE #c +o bob").len() > 0
+    // prefijo es el nick del que lo pidió (ada), no el server
+    assert t_find(o, 1, "MODE #c +o bob").contains(":ada ")
+    // signo y letra van pegados (+o, sin espacio entre ellos)
+    assert t_find(o, 1, "MODE #c +o bob").contains(" +o ")
+    // el 353 refleja el nuevo estado (@bob)
+    let n: Vec<(u64, str)> = t_all(mut sv, 2, "NAMES #c")?
+    assert t_find(n, 2, "353").contains("@bob")
+}
+
+test "mode: +o revocado se broadcastea como :nick MODE #c -o target" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    let _ = t_join(mut sv, 1, "#c")?
+    let _ = t_join(mut sv, 2, "#c")?
+    let _ = t_all(mut sv, 1, "MODE #c +o bob")?
+    let o: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c -o bob")?
+    assert t_find(o, 1, "MODE #c -o bob").len() > 0
+    assert t_find(o, 2, "MODE #c -o bob").len() > 0
+    assert t_find(o, 1, "MODE #c -o bob").contains(":ada ")
+    // tras revocar, NAMES ya no lo muestra como @
+    let n: Vec<(u64, str)> = t_all(mut sv, 2, "NAMES #c")?
+    let line: str = t_find(n, 2, "353")
+    assert line.contains("bob")
+    assert !line.contains("@bob")
+}
+
+test "mode: +v concedido y revocado con broadcast :nick MODE #c +/-v target" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    let _ = t_join(mut sv, 1, "#c")?
+    let _ = t_join(mut sv, 2, "#c")?
+    let g: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c +v bob")?
+    assert t_find(g, 1, "MODE #c +v bob").len() > 0
+    assert t_find(g, 2, "MODE #c +v bob").len() > 0
+    assert t_find(g, 1, "MODE #c +v bob").contains(":ada ")
+    let n: Vec<(u64, str)> = t_all(mut sv, 2, "NAMES #c")?
+    assert t_find(n, 2, "353").contains("+bob")
+    // revocar
+    let r: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c -v bob")?
+    assert t_find(r, 1, "MODE #c -v bob").len() > 0
+    assert t_find(r, 2, "MODE #c -v bob").len() > 0
+    let n2: Vec<(u64, str)> = t_all(mut sv, 2, "NAMES #c")?
+    let line2: str = t_find(n2, 2, "353")
+    assert line2.contains("bob")
+    assert !line2.contains("+bob")
+}
+
+test "mode: no-op recibe 482 al intentar cambiar modo" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    let _ = t_join(mut sv, 1, "#c")?
+    let _ = t_join(mut sv, 2, "#c")?
+    let o: Vec<(u64, str)> = t_all(mut sv, 2, "MODE #c +o bob")?
+    assert t_find(o, 2, "482").len() > 0
+    // no se broadcastó nada
+    assert t_find(o, 1, "MODE #c +o").len() == 0
+}
+
+test "mode: 441 cuando el target no está en el canal" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    let _ = t_join(mut sv, 1, "#c")?
+    // bob existe pero no está en #c
+    let o: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c +o bob")?
+    assert t_find(o, 1, "441").len() > 0
+}
+
+test "mode: 461 sin parámetros" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    t_reg(mut sv, 1, "ada")?
+    let o: Vec<(u64, str)> = t_all(mut sv, 1, "MODE")?
+    assert t_find(o, 1, "461").len() > 0
+}
+
+// ── 472 para letras no soportadas (k/l) ──────────────────────────────────
+
+test "mode: 472 para letras no soportadas k y l" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    t_reg(mut sv, 1, "ada")?
+    let _ = t_join(mut sv, 1, "#c")?
+    let k: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c +k secreta")?
+    assert t_find(k, 1, "472").len() > 0
+    let l: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c +l 10")?
+    assert t_find(l, 1, "472").len() > 0
+}
+
+// ── 324/329 query reflejando estado real tras +/-n,t,m,i ─────────────────
+
+test "mode: 324/329 query refleja estado real tras +/-n,t,m,i" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    t_reg(mut sv, 1, "ada")?
+    let _ = t_join(mut sv, 1, "#c")?
+    // estado inicial: +nt
+    let q0: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c")?
+    let l324: str = t_find(q0, 1, "324")
+    assert l324.contains("+nt")
+    let l329: str = t_find(q0, 1, "329")
+    assert l329.len() > 0
+    assert l329.contains("#c")
+
+    // quitar +t
+    let _ = t_all(mut sv, 1, "MODE #c -t")?
+    let q1: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c")?
+    let a1: str = t_find(q1, 1, "324")
+    assert a1.contains("n")
+    assert !a1.contains("t")
+
+    // agregar +m e +i
+    let _ = t_all(mut sv, 1, "MODE #c +m")?
+    let _ = t_all(mut sv, 1, "MODE #c +i")?
+    let q2: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c")?
+    let a2: str = t_find(q2, 1, "324")
+    assert a2.contains("n")
+    assert a2.contains("m")
+    assert a2.contains("i")
+    assert !a2.contains("t")
+    // 329 sigue presente
+    assert t_find(q2, 1, "329").len() > 0
+
+    // quitar +n y volver a poner +t
+    let _ = t_all(mut sv, 1, "MODE #c -n")?
+    let _ = t_all(mut sv, 1, "MODE #c +t")?
+    let q3: Vec<(u64, str)> = t_all(mut sv, 1, "MODE #c")?
+    let a3: str = t_find(q3, 1, "324")
+    assert a3.contains("t")
+    assert !a3.contains("n")
+    assert a3.contains("m")
+    assert a3.contains("i")
+}
+
+// ── TOPIC ────────────────────────────────────────────────────────────────
+
+test "topic: 331 cuando no hay topic, 332 cuando está seteado" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    t_reg(mut sv, 1, "ada")?
+    let _ = t_join(mut sv, 1, "#c")?
+    let q: Vec<(u64, str)> = t_all(mut sv, 1, "TOPIC #c")?
+    assert t_find(q, 1, "331").len() > 0
+    assert t_find(q, 1, "332").len() == 0
+
+    let _ = t_all(mut sv, 1, "TOPIC #c :hola mundo")?
+    let q2: Vec<(u64, str)> = t_all(mut sv, 1, "TOPIC #c")?
+    let l332: str = t_find(q2, 1, "332")
+    assert l332.len() > 0
+    assert l332.contains("hola mundo")
+    assert t_find(q2, 1, "331").len() == 0
+}
+
+test "topic: set requiere op cuando +t (no-op recibe 482)" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    let _ = t_join(mut sv, 1, "#c")?
+    let _ = t_join(mut sv, 2, "#c")?
+    // +t está activo por defecto; bob no es op
+    let t: Vec<(u64, str)> = t_all(mut sv, 2, "TOPIC #c :intento")?
+    assert t_find(t, 2, "482").len() > 0
+    // el topic no cambió
+    let q: Vec<(u64, str)> = t_all(mut sv, 1, "TOPIC #c")?
+    assert t_find(q, 1, "331").len() > 0
+}
+
+test "topic: 442 para no-miembros y 403 para canal desconocido" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    let _ = t_join(mut sv, 1, "#c")?
+    // bob no es miembro
+    let t: Vec<(u64, str)> = t_all(mut sv, 2, "TOPIC #c :hola")?
+    assert t_find(t, 2, "442").len() > 0
+    // canal inexistente
+    let t2: Vec<(u64, str)> = t_all(mut sv, 1, "TOPIC #noexiste :hola")?
+    assert t_find(t2, 1, "403").len() > 0
+}
+
+test "topic: broadcast al canal al setear y nuevo joiner recibe 332 en el burst" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    server_add_client(mut sv, 3)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    t_reg(mut sv, 3, "carol")?
+    let _ = t_join(mut sv, 1, "#c")?
+    let _ = t_join(mut sv, 2, "#c")?
+    let s: Vec<(u64, str)> = t_all(mut sv, 1, "TOPIC #c :bienvenidos")?
+    // broadcast a todos los miembros (incluido el que lo puso)
+    assert t_find(s, 1, "TOPIC #c :bienvenidos").len() > 0
+    assert t_find(s, 2, "TOPIC #c :bienvenidos").len() > 0
+    // prefijo del setter
+    assert t_find(s, 1, "TOPIC #c :bienvenidos").contains(":ada ")
+
+    // nuevo joiner recibe 332 (no 331) en el burst
+    let b: Vec<(u64, str)> = t_join(mut sv, 3, "#c")?
+    assert t_find(b, 3, "331").len() == 0
+    let l332: str = t_find(b, 3, "332")
+    assert l332.len() > 0
+    assert l332.contains("bienvenidos")
+}

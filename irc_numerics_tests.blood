@@ -1,0 +1,309 @@
+namespace ircv32
+
+// ── Numerics: WHOIS / WHO / NAMES / LIST / ISON / USERHOST / VERSION / ADMIN / INFO / STATS ──
+// Usa SOLO los helpers compartidos de testkit_tests.blood (t_all/t_to/t_has/t_find/t_reg/t_join).
+
+test "whois: 311 319 317 318 formato canónico (canales con @/+)" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    server_add_client(mut sv, 3)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    t_reg(mut sv, 3, "carol")?
+
+    // ada crea #c (op => @) y #d (op => @)
+    let _ = t_join(mut sv, 1, "#c")?
+    let _ = t_join(mut sv, 1, "#d")?
+    // bob se une a #c y recibe +v
+    let _ = t_join(mut sv, 2, "#c")?
+    let _ = t_all(mut sv, 1, "MODE #c +v bob")?
+    // carol se une a #d (miembro normal, sin prefijo)
+    let _ = t_join(mut sv, 3, "#d")?
+
+    // WHOIS sobre bob (tiene +v en #c)
+    let w: Vec<(u64, str)> = t_all(mut sv, 1, "WHOIS bob")?
+    let l311: str = t_find(w, 1, " 311 ")
+    assert l311.len() > 0
+    // 311 <requester> <nick> <user> <host> * :<realname>
+    assert l311.contains(" 311 ada bob ")
+    assert l311.contains(" bob ichor * :")
+    assert l311.contains(":bob")
+
+    let l319: str = t_find(w, 1, " 319 ")
+    assert l319.len() > 0
+    assert l319.contains(" 319 ada bob :")
+    // bob es +v en #c
+    assert l319.contains("+#c")
+
+    let l317: str = t_find(w, 1, " 317 ")
+    assert l317.len() > 0
+    // 317 <requester> <target> <idle> <signon> :seconds idle, signon time
+    assert l317.contains(" 317 ada bob 0 0 :seconds idle, signon time")
+
+    let l318: str = t_find(w, 1, " 318 ")
+    assert l318.len() > 0
+    assert l318.contains("bob")
+    assert l318.contains("End of /WHOIS list.")
+
+    // WHOIS sobre ada (op @ en #c y #d) - verifica prefijo @
+    let wa: Vec<(u64, str)> = t_all(mut sv, 2, "WHOIS ada")?
+    let a319: str = t_find(wa, 2, " 319 ")
+    assert a319.contains("@#c")
+    assert a319.contains("@#d")
+    // sin 301 porque ada no está away
+    assert t_find(wa, 2, " 301 ").len() == 0
+}
+
+test "whois: 301 solo cuando away" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+
+    // sin away: no debe haber 301
+    let w0: Vec<(u64, str)> = t_all(mut sv, 1, "WHOIS bob")?
+    assert t_find(w0, 1, " 301 ").len() == 0
+    assert t_find(w0, 1, " 311 ").len() > 0
+    assert t_find(w0, 1, " 318 ").len() > 0
+
+    // bob se marca away
+    let _ = t_all(mut sv, 2, "AWAY :almorzando")?
+    let w1: Vec<(u64, str)> = t_all(mut sv, 1, "WHOIS bob")?
+    let l301: str = t_find(w1, 1, " 301 ")
+    assert l301.len() > 0
+    assert l301.contains(" 301 ada bob :almorzando")
+
+    // bob vuelve (AWAY sin args) => 301 desaparece
+    let _ = t_all(mut sv, 2, "AWAY")?
+    let w2: Vec<(u64, str)> = t_all(mut sv, 1, "WHOIS bob")?
+    assert t_find(w2, 1, " 301 ").len() == 0
+}
+
+test "whois: 401 nick desconocido y 431 sin parámetro" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    t_reg(mut sv, 1, "ada")?
+
+    let unk: Vec<(u64, str)> = t_all(mut sv, 1, "WHOIS nobody")?
+    let l401: str = t_find(unk, 1, " 401 ")
+    assert l401.len() > 0
+    assert l401.contains("nobody")
+    assert l401.contains("No such nick/channel")
+
+    let none: Vec<(u64, str)> = t_all(mut sv, 1, "WHOIS")?
+    let l431: str = t_find(none, 1, " 431 ")
+    assert l431.len() > 0
+    assert l431.contains("No nickname given")
+}
+
+test "who: 352 por miembro con H/G y @/+ flags y 315 por canal" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    server_add_client(mut sv, 3)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    t_reg(mut sv, 3, "carol")?
+
+    let _ = t_join(mut sv, 1, "#c")?
+    let _ = t_join(mut sv, 2, "#c")?
+    let _ = t_join(mut sv, 3, "#c")?
+    // ada es op (@) por ser creadora; damos +v a carol; bob queda regular
+    let _ = t_all(mut sv, 1, "MODE #c +v carol")?
+    // bob away => flag G
+    let _ = t_all(mut sv, 2, "AWAY :out")?
+
+    let w: Vec<(u64, str)> = t_all(mut sv, 1, "WHO #c")?
+    // 352 <req> <chan> <user> <host> <server> <nick> <flags> <hop> :<realname>
+    let ada352: str = t_find(w, 1, " 352 ada #c ")
+    assert ada352.len() > 0
+    // ada está aquí (H) y es op (@)
+    // buscar la línea de ada específicamente
+    let i: u64 = 0
+    let ada_line: str = ""
+    let bob_line: str = ""
+    let carol_line: str = ""
+    while i < w.len() {
+        if w[i].0 == 1 && w[i].1.contains(" 352 ") {
+            if w[i].1.contains(" ada ") && w[i].1.contains(" H@ ") {
+                ada_line = w[i].1.clone()
+            }
+            if w[i].1.contains(" bob ") {
+                bob_line = w[i].1.clone()
+            }
+            if w[i].1.contains(" carol ") {
+                carol_line = w[i].1.clone()
+            }
+        }
+        i += 1
+    }
+    assert ada_line.len() > 0
+    assert ada_line.contains(" 352 ada #c ")
+    assert ada_line.contains(" ichor ichor ada H@ 0 :")
+
+    assert bob_line.len() > 0
+    assert bob_line.contains(" G ")  // away => G, sin prefijo de canal
+    assert !bob_line.contains(" G@ ")
+    assert !bob_line.contains(" G+ ")
+
+    assert carol_line.len() > 0
+    assert carol_line.contains(" H+ ")  // aquí y voice
+
+    let end: str = t_find(w, 1, " 315 ")
+    assert end.len() > 0
+    assert end.contains(" 315 ada #c ")
+    assert end.contains("End of /WHO list.")
+}
+
+test "who: consulta por nick y 315 terminador" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+
+    let w: Vec<(u64, str)> = t_all(mut sv, 1, "WHO bob")?
+    let l352: str = t_find(w, 1, " 352 ")
+    assert l352.len() > 0
+    assert l352.contains(" 352 ada bob ")
+    assert l352.contains(" bob ")
+    assert l352.contains(" H ")
+    let end: str = t_find(w, 1, " 315 ")
+    assert end.contains(" 315 ada bob ")
+    assert end.contains("End of /WHO list.")
+
+    // nick inexistente: solo 315
+    let w2: Vec<(u64, str)> = t_all(mut sv, 1, "WHO nobody")?
+    assert t_find(w2, 1, " 352 ").len() == 0
+    let end2: str = t_find(w2, 1, " 315 ")
+    assert end2.contains("nobody")
+}
+
+test "names: 353 con prefijos y 366" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    let _ = t_join(mut sv, 1, "#c")?
+    let _ = t_join(mut sv, 2, "#c")?
+    let _ = t_all(mut sv, 1, "MODE #c +v bob")?
+
+    let n: Vec<(u64, str)> = t_all(mut sv, 1, "NAMES #c")?
+    let l353: str = t_find(n, 1, " 353 ")
+    assert l353.len() > 0
+    assert l353.contains(" 353 ada = #c :")
+    assert l353.contains("@ada")
+    assert l353.contains("+bob")
+
+    let l366: str = t_find(n, 1, " 366 ")
+    assert l366.len() > 0
+    assert l366.contains("#c")
+    assert l366.contains("End of /NAMES list.")
+}
+
+test "list: 321/322/323" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+    let _ = t_join(mut sv, 1, "#solo")?
+    let _ = t_join(mut sv, 1, "#dos")?
+    let _ = t_join(mut sv, 2, "#dos")?
+
+    let l: Vec<(u64, str)> = t_all(mut sv, 1, "LIST")?
+    let l321: str = t_find(l, 1, " 321 ")
+    assert l321.len() > 0
+    assert l321.contains("Channel")
+    assert l321.contains("Users")
+
+    // 322 por canal con conteo
+    let i: u64 = 0
+    let solo: str = ""
+    let dos: str = ""
+    while i < l.len() {
+        if l[i].0 == 1 && l[i].1.contains(" 322 ") {
+            if l[i].1.contains(" #solo ") { solo = l[i].1.clone() }
+            if l[i].1.contains(" #dos ") { dos = l[i].1.clone() }
+        }
+        i += 1
+    }
+    assert solo.contains(" 322 ada #solo 1 :")
+    assert dos.contains(" 322 ada #dos 2 :")
+
+    let l323: str = t_find(l, 1, " 323 ")
+    assert l323.len() > 0
+    assert l323.contains("End of /LIST")
+}
+
+test "ison: 303 lista solo los presentes" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+
+    let r: Vec<(u64, str)> = t_all(mut sv, 1, "ISON ada nobody bob ghost")?
+    let l303: str = t_find(r, 1, " 303 ")
+    assert l303.len() > 0
+    assert l303.contains(" 303 ada :")
+    assert l303.contains("ada")
+    assert l303.contains("bob")
+    assert !l303.contains("nobody")
+    assert !l303.contains("ghost")
+}
+
+test "userhost: 302 con nick=user@host" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    t_reg(mut sv, 1, "ada")?
+    t_reg(mut sv, 2, "bob")?
+
+    let r: Vec<(u64, str)> = t_all(mut sv, 1, "USERHOST bob nobody")?
+    let l302: str = t_find(r, 1, " 302 ")
+    assert l302.len() > 0
+    assert l302.contains(" 302 ada :")
+    assert l302.contains("bob=bob@ichor")
+    assert !l302.contains("nobody")
+}
+
+test "version admin info stats: numerics esperados" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    t_reg(mut sv, 1, "ada")?
+
+    let v: Vec<(u64, str)> = t_all(mut sv, 1, "VERSION")?
+    let l351: str = t_find(v, 1, " 351 ")
+    assert l351.contains(" 351 ada ")
+    assert l351.contains("0.1.0")
+    assert l351.contains("ichor")
+
+    let a: Vec<(u64, str)> = t_all(mut sv, 1, "ADMIN")?
+    assert t_find(a, 1, " 256 ").contains(" 256 ada ")
+    assert t_find(a, 1, " 257 ").contains(" 257 ada ")
+    assert t_find(a, 1, " 258 ").contains(" 258 ada ")
+    assert t_find(a, 1, " 259 ").contains(" 259 ada ")
+
+    let inf: Vec<(u64, str)> = t_all(mut sv, 1, "INFO")?
+    let l371: str = t_find(inf, 1, " 371 ")
+    assert l371.contains(" 371 ada ")
+    let l374: str = t_find(inf, 1, " 374 ")
+    assert l374.contains(" 374 ada ")
+    assert l374.contains("End of /INFO")
+
+    // STATS sin parámetro => 461
+    let s0: Vec<(u64, str)> = t_all(mut sv, 1, "STATS")?
+    let l461: str = t_find(s0, 1, " 461 ")
+    assert l461.contains(" 461 ada ")
+    assert l461.contains("STATS")
+
+    // STATS con parámetro => 219
+    let s1: Vec<(u64, str)> = t_all(mut sv, 1, "STATS u")?
+    let l219: str = t_find(s1, 1, " 219 ")
+    assert l219.contains(" 219 ada u ")
+    assert l219.contains("End of /STATS")
+}

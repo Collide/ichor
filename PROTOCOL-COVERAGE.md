@@ -88,8 +88,17 @@ when we do S2S linking (`BLOODLINE-018`), at which point they move into scope.
 | oper-only group | `KICK de no-op → 482` + `481` for `OPER/CONNECT/REHASH/DIE/WALLOPS/KILL/RESTART` | `server.blood` |
 | parser/serializer | 13 protocol tests + 3 property/fuzz tests (128+ seeds) + UnrealIRCd CVE corpus (238 inputs, 0 traps) | `protocol_tests.blood` |
 
-**Totals:** `blood test` = **57 tests, 0 failures** · `blood lint` = 0 ·
+**Totals:** `blood test` = **107 tests, 0 failures** · `blood lint` = 0 ·
 `blood check` = ok · `make smoke-ircd` = E2E with a real client handshake.
+
+**Where the tests came from (honest accounting):** 57 written by hand across
+`server.blood` / `irc_ops_tests.blood` / `protocol_tests.blood`, **50 written
+by the free model** through the audit06 matrix and merged after review —
+`irc_nickquit_tests.blood` (7), `irc_modetopic_tests.blood` (12),
+`irc_numerics_tests.blood` (10), `irc_errors_tests.blood` (14),
+`irc_regcap_tests.blood` (7). Shared helpers live in
+`testkit_tests.blood` (`t_all/t_to/t_has/t_find/t_reg/t_join`) so generated
+files never redefine them.
 
 ## 3. Modes — what `MODE` really does today
 
@@ -118,7 +127,28 @@ when we do S2S linking (`BLOODLINE-018`), at which point they move into scope.
 
 ## 5. Where tests are generated (free models, audit06 benchmark)
 
-`benchmarks/tasks-protocol-coverage.yaml` — matrix runs where free/unlimited
-models write new tests in a temporary worktree; the gate is objective
-(`blood test` must end `failed=0`), so a run either yields **code we can
-merge** or it doesn't count. See `BENCHMARKS.md` §4.
+`benchmarks/tasks-protocol-coverage.yaml` + `benchmarks/matrix-free.yaml` —
+matrix runs where free/unlimited models write new tests in a temporary
+worktree; the gate is objective (`blood test` must end `failed=0`), so a run
+either yields **code we can merge** or it doesn't count. The runner deletes
+its worktree (BENCH-008), so each prompt copies the finished file to
+`~/.local/state/audit06/benchmarks/ichor-gen/<task>/` for review+merge.
+
+**First campaign — 5/5 tasks OK, $0, 895 s total:**
+
+| Task | Time | Tests |
+|---|---|---|
+| `proto-nick-quit-part` | 215.7 s | 7 |
+| `proto-modes-topic` | 140.7 s | 12 |
+| `proto-numerics-whois-who` | 178.1 s | 10 |
+| `proto-errors-and-gates` | 195.5 s | 14 |
+| `proto-registration-cap-motd` | 165.1 s | 7 |
+| **total** | **895 s ≈ 15 min** | **50 merged, suite 64 → 107** |
+
+Ledger: `~/.local/state/audit06/benchmarks/runs-ichor-proto.jsonl` (one JSON
+row per run). Re-run with `make proto-bench`; the runner skips cells already
+in the ledger (BENCH-036), so it only adds new work.
+
+Honesty note (skill `audit06-benchmark`): the model's output was **reviewed
+and gated**, not trusted — one generated file needed a lint fix (unused
+local) before it could pass `make gates`.

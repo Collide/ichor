@@ -34,8 +34,9 @@ demo:
 
 ## smoke-ircd: E2E con cliente crudo contra el ircd (arranca y para el server)
 smoke-ircd:
-	@$(MAKE) -s ircd-bg
-	@python3 scripts/smoke_ircd.py; RC=$$?; $(MAKE) -s ircd-down; exit $$RC
+	@systemctl --user restart bloodline-ircd
+	@sleep 3
+	@python3 scripts/smoke_ircd.py
 
 ## lounge-up: instancia theLounge de prueba (L0KL bloodline-lounge, :34242)
 lounge-up:

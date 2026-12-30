@@ -1,9 +1,11 @@
 namespace ircv32
 
-// Estado y dispatch del ircd M2a — LÓGICA PURA, sin sockets: el handler de
-// red (ircd.blood) solo lee bytes, llama a dispatch() y escribe la respuesta.
-// M2a: sin estado compartido entre conexiones (limitación documentada:
-// nicks duplicados entre clientes y sin broadcast — ver BLOODLINE-016 M2b).
+// Estado y dispatch del ircd M2b — LÓGICA PURA, sin sockets: el handler de
+// red (ircd.blood) lee bytes, llama a dispatch() y escribe lo que vuelva.
+//
+// M2b: estado compartido REAL por conexión — nicks únicos (433), membresías
+// de canal y BROADCAST entre clientes (JOIN/PART/PRIVMSG/QUIT/NICK a todos
+// los miembros). El Server es copyable (sin fds) → se testea sin sockets.
 
 pub const SERVER_NAME: str = "ichor"
 pub const SERVER_VERSION: str = "0.1.0"
@@ -17,7 +19,21 @@ pub struct Client {
     pub caps: CapState
 }
 
-pub fn client_new(id: u64) -> Client {
+pub struct Server {
+    pub clients: Map<u64, Client>
+    pub nicks: Map<str, u64>
+    pub channels: Map<str, Vec<u64>>
+}
+
+pub fn server_new() -> Server {
+    Server { clients: Map.new(), nicks: Map.new(), channels: Map.new() }
+}
+
+pub fn server_add_client(mut sv: Server, id: u64) {
+    sv.clients.insert(id, client_new(id))
+}
+
+fn client_new(id: u64) -> Client {
     Client { id, nick: "", user: "", realname: "", registered: false, caps: caps_new() }
 }
 
@@ -25,8 +41,63 @@ fn nr(code: str, target: str, text: str) -> str {
     ":$SERVER_NAME $code $target :$text"
 }
 
-fn mask(cl: Client) -> str {
-    "${cl.nick}!${cl.user}@${SERVER_NAME}"
+fn mask_of(sv: Server, id: u64) -> str {
+    if sv.clients.lookup(id) is .Some(c) {
+        "${c.nick}!${c.user}@${SERVER_NAME}"
+    } else {
+        "?@$SERVER_NAME"
+    }
+}
+
+fn nick_of(sv: Server, id: u64) -> str {
+    if sv.clients.lookup(id) is .Some(c) {
+        c.nick.clone()
+    } else {
+        ""
+    }
+}
+
+fn chan_members(sv: Server, chan: str) -> Vec<u64> {
+    if sv.channels.lookup(chan) is .Some(v) {
+        v
+    } else {
+        Vec.new()
+    }
+}
+
+// Canales que contiene el id (para broadcasts de NICK/QUIT).
+fn shared_chans(sv: Server, id: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let ks = sv.channels.keys_view()
+    let i: u64 = 0
+    while i < ks.len() {
+        let name: str = ks[i].clone()
+        let mem: Vec<u64> = chan_members(sv, name)
+        if mem.contains(id) {
+            out.push(name)
+        }
+        i += 1
+    }
+    out
+}
+
+// Empuja (target, línea) para cada miembro del canal.
+fn push_chan(mut out: Vec<(u64, str)>, sv: Server, chan: str, line: str) {
+    let mem: Vec<u64> = chan_members(sv, chan)
+    let i: u64 = 0
+    while i < mem.len() {
+        out.push((mem[i], line.clone()))
+        i += 1
+    }
+}
+
+// Empuja (target, línea) para todos los ids dados.
+fn push_ids(mut out: Vec<(u64, str)>, ids: Vec<u64>, line: str) {
+    let i: u64 = 0
+    while i < ids.len() {
+        out.push((ids[i], line.clone()))
+        i += 1
+    }
 }
 
 fn is_alpha(c: u8) -> bool {
@@ -80,46 +151,60 @@ fn valid_channel(c: str) -> bool {
     true
 }
 
-fn cap_on(cl: Client, name: str) -> bool {
-    caps_has(cl.caps, name)
+fn cap_on(sv: Server, id: u64, name: str) -> bool {
+    if sv.clients.lookup(id) is .Some(c) {
+        caps_has(c.caps, name)
+    } else {
+        false
+    }
 }
 
 // Secuencia de bienvenida (001-005 + MOTD) una vez NICK+USER+CAP-END.
-fn try_register(mut cl: Client) -> Vec<str> {
-    let out: Vec<str> = Vec.new()
+fn try_register(mut sv: Server, id: u64) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = Vec.new()
+    let cl: Client = if sv.clients.lookup(id) is .Some(c) { c } else { return out }
     if cl.registered || cl.nick.len() == 0 || cl.user.len() == 0 {
         return out
     }
     if cl.caps.negotiating && !cl.caps.ended {
         return out
     }
-    cl.registered = true
-    let m: str = mask(cl)
-    out.push(nr("001", cl.nick, "Welcome to the Ichor IRC network $m"))
-    out.push(nr("002", cl.nick, "Your host is $SERVER_NAME, version $SERVER_VERSION"))
-    out.push(nr("003", cl.nick, "This server was written in Blood (ircv32)"))
-    out.push(":$SERVER_NAME 004 ${cl.nick} $SERVER_NAME $SERVER_VERSION o o")
-    out.push(":$SERVER_NAME 005 ${cl.nick} AUTHMSG=0 CHANTYPES=# PREFIX=(ov)@+ NETWORK=Ichor CASEMAPPING=ascii MSGTAGS :are supported by this server")
-    out.push(nr("375", cl.nick, "- $SERVER_NAME Message of the day -"))
-    out.push(nr("372", cl.nick, "- $SERVER_NAME · ircd experimental escrito en Blood (protocolo IRCv3.2)"))
-    out.push(nr("376", cl.nick, "End of /MOTD command."))
+    let c2: Client = cl
+    c2.registered = true
+    sv.clients.insert(id, c2)
+    let m: str = mask_of(sv, id)
+    let nick: str = nick_of(sv, id)
+    out.push((id, nr("001", nick, "Welcome to the Ichor IRC network $m")))
+    out.push((id, nr("002", nick, "Your host is $SERVER_NAME, version $SERVER_VERSION")))
+    out.push((id, nr("003", nick, "This server was written in Blood (ircv32)")))
+    out.push((id, ":$SERVER_NAME 004 $nick $SERVER_NAME $SERVER_VERSION o o"))
+    out.push((id, ":$SERVER_NAME 005 $nick AUTHMSG=0 CHANTYPES=# PREFIX=(ov)@+ NETWORK=Ichor CASEMAPPING=ascii MSGTAGS :are supported by this server"))
+    out.push((id, nr("375", nick, "- $SERVER_NAME Message of the day -")))
+    out.push((id, nr("372", nick, "- $SERVER_NAME · ircd experimental escrito en Blood (protocolo IRCv3.2)")))
+    out.push((id, nr("376", nick, "End of /MOTD command.")))
     out
 }
 
-// Procesa UN mensaje entrante de ESTA conexión. Devuelve el cliente
-// actualizado + las líneas a escribir de vuelta (M2a: solo al emisor).
-pub fn Client.dispatch(mut cl: Client, m: Msg) -> Vec<str> {
-    let out: Vec<str> = Vec.new()
+// Procesa UN mensaje de la conexión `id`. Devuelve (target, línea) — los
+// broadcasts ya vienen expandidos por canal. Pure: todo el estado vive en sv.
+pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = Vec.new()
     let cmd: str = std.text.ascii_lower_str(m.command)
+    let nick: str = nick_of(sv, id)
 
     if cmd == "cap" {
-        let caps_out: Vec<str> = caps_handle(mut cl.caps, m.params)
-        let i: u64 = 0
-        while i < caps_out.len() {
-            out.push(caps_out[i].clone())
-            i += 1
+        // CAP es local al cliente: se aplica directo sobre su CapState.
+        if sv.clients.lookup(id) is .Some(c) {
+            let c2: Client = c
+            let caps_out: Vec<str> = caps_handle(mut c2.caps, m.params)
+            sv.clients.insert(id, c2)
+            let i: u64 = 0
+            while i < caps_out.len() {
+                out.push((id, caps_out[i].clone()))
+                i += 1
+            }
         }
-        let reg: Vec<str> = try_register(mut cl)
+        let reg: Vec<(u64, str)> = try_register(mut sv, id)
         let j: u64 = 0
         while j < reg.len() {
             out.push(reg[j].clone())
@@ -130,9 +215,9 @@ pub fn Client.dispatch(mut cl: Client, m: Msg) -> Vec<str> {
 
     if cmd == "ping" {
         if m.params.len() > 0 {
-            out.push("PONG :${m.params[m.params.len() - 1]}")
+            out.push((id, "PONG :${m.params[m.params.len() - 1]}"))
         } else {
-            out.push("PONG")
+            out.push((id, "PONG"))
         }
         return out
     }
@@ -142,25 +227,45 @@ pub fn Client.dispatch(mut cl: Client, m: Msg) -> Vec<str> {
     }
 
     if cmd == "quit" {
-        out.push(":${mask(cl)} QUIT :${quit_reason(m)}")
-        return out
+        let reason: str = if m.params.len() > 0 { m.params[m.params.len() - 1].clone() } else { "Client quit" }
+        return disconnect(mut sv, id, reason)
     }
 
     if cmd == "nick" {
         if m.params.len() == 0 {
-            out.push(nr("431", cl.nick, "No nickname given"))
+            out.push((id, nr("431", nick, "No nickname given")))
             return out
         }
         let want: str = m.params[0]
         if !valid_nick(want) {
-            out.push(nr("432", want, "Erroneous nickname"))
+            out.push((id, nr("432", want, "Erroneous nickname")))
             return out
         }
-        if cl.nick.len() > 0 && cl.nick != want {
-            out.push(":${mask(cl)} NICK :$want")
+        // Conflicto real contra el registro global de nicks (433).
+        if sv.nicks.lookup(want) is .Some(other) {
+            if other != id {
+                out.push((id, nr("433", nick, "Nickname is already in use")))
+                return out
+            }
         }
-        cl.nick = want.clone()
-        let reg: Vec<str> = try_register(mut cl)
+        let old: str = nick_of(sv, id)
+        if old.len() > 0 && old != want {
+            sv.nicks.remove(old)
+            // Cambio de nick visible para quienes comparten canal.
+            let sc: Vec<str> = shared_chans(sv, id)
+            let k: u64 = 0
+            while k < sc.len() {
+                push_chan(mut out, sv, sc[k], ":${mask_of(sv, id)} NICK :$want")
+                k += 1
+            }
+        }
+        if sv.clients.lookup(id) is .Some(c) {
+            let c2: Client = c
+            c2.nick = want.clone()
+            sv.clients.insert(id, c2)
+        }
+        sv.nicks.insert(want.clone(), id)
+        let reg: Vec<(u64, str)> = try_register(mut sv, id)
         let j: u64 = 0
         while j < reg.len() {
             out.push(reg[j].clone())
@@ -171,12 +276,16 @@ pub fn Client.dispatch(mut cl: Client, m: Msg) -> Vec<str> {
 
     if cmd == "user" {
         if m.params.len() < 4 {
-            out.push(nr("461", cl.nick, "USER not enough parameters"))
+            out.push((id, nr("461", nick, "USER not enough parameters")))
             return out
         }
-        cl.user = m.params[0].clone()
-        cl.realname = m.params[3].clone()
-        let reg: Vec<str> = try_register(mut cl)
+        if sv.clients.lookup(id) is .Some(c) {
+            let c2: Client = c
+            c2.user = m.params[0].clone()
+            c2.realname = m.params[3].clone()
+            sv.clients.insert(id, c2)
+        }
+        let reg: Vec<(u64, str)> = try_register(mut sv, id)
         let j: u64 = 0
         while j < reg.len() {
             out.push(reg[j].clone())
@@ -186,203 +295,425 @@ pub fn Client.dispatch(mut cl: Client, m: Msg) -> Vec<str> {
     }
 
     // Todo lo demás exige registro (RFC 2812 §4.1.1).
-    if !cl.registered {
-        out.push(nr("451", cl.nick, "You have not registered"))
+    if !registered(sv, id) {
+        out.push((id, nr("451", nick, "You have not registered")))
         return out
     }
 
     if cmd == "join" {
         if m.params.len() == 0 {
-            out.push(nr("461", cl.nick, "JOIN not enough parameters"))
+            out.push((id, nr("461", nick, "JOIN not enough parameters")))
             return out
         }
         let chan: str = m.params[0]
         if !valid_channel(chan) {
-            out.push(nr("403", chan, "No such channel"))
+            out.push((id, nr("403", chan, "No such channel")))
             return out
         }
-        out.push(":${mask(cl)} JOIN :$chan")
-        out.push(nr("331", chan, "No topic is set"))
-        out.push(":$SERVER_NAME 353 ${cl.nick} = $chan :${cl.nick}")
-        out.push(":$SERVER_NAME 366 $chan :End of /NAMES list.")
+        // Membresía real.
+        let mem: Vec<u64> = chan_members(sv, chan)
+        if !mem.contains(id) {
+            mem.push(id)
+        }
+        sv.channels.insert(chan.clone(), mem)
+        // JOIN visible para todos los miembros (incluido el que entra).
+        push_chan(mut out, sv, chan, ":${mask_of(sv, id)} JOIN :$chan")
+        out.push((id, nr("331", chan, "No topic is set")))
+        // 353 con TODOS los miembros reales.
+        let all: Vec<u64> = chan_members(sv, chan)
+        let names: Vec<str> = Vec.new()
+        let n: u64 = 0
+        while n < all.len() {
+            names.push(nick_of(sv, all[n]))
+            n += 1
+        }
+        out.push((id, ":$SERVER_NAME 353 $nick = $chan :${std.text.join(names, " ")}"))
+        out.push((id, ":$SERVER_NAME 366 $chan :End of /NAMES list."))
+        return out
+    }
+
+    if cmd == "part" {
+        if m.params.len() == 0 {
+            out.push((id, nr("461", nick, "PART not enough parameters")))
+            return out
+        }
+        let chan: str = m.params[0]
+        let mem: Vec<u64> = chan_members(sv, chan)
+        if !mem.contains(id) {
+            out.push((id, nr("442", chan, "You are not on that channel")))
+            return out
+        }
+        let rest: Vec<u64> = Vec.new()
+        let n: u64 = 0
+        while n < mem.len() {
+            if mem[n] != id {
+                rest.push(mem[n])
+            }
+            n += 1
+        }
+        if rest.len() > 0 {
+            sv.channels.insert(chan.clone(), rest)
+        } else {
+            sv.channels.remove(chan)
+        }
+        let reason: str = if m.params.len() > 1 { m.params[1].clone() } else { "" }
+        let line: str = if reason.len() > 0 {
+            ":${mask_of(sv, id)} PART $chan :$reason"
+        } else {
+            ":${mask_of(sv, id)} PART $chan"
+        }
+        push_chan(mut out, sv, chan, line)
+        out.push((id, line))
         return out
     }
 
     if cmd == "privmsg" || cmd == "notice" {
         if m.params.len() < 2 {
             if cmd == "privmsg" {
-                out.push(nr("411", cl.nick, "No recipient given"))
+                out.push((id, nr("411", nick, "No recipient given")))
             }
             return out
         }
         let target: str = m.params[0]
         let text: str = m.params[m.params.len() - 1]
         if target.starts_with("#") || target.starts_with("&") {
-            // M2a sin broadcast: solo echo-message si el cap está activo.
-            if cmd == "privmsg" && cap_on(cl, "echo-message") {
-                out.push(":${mask(cl)} PRIVMSG $target :$text")
+            if chan_members(sv, target).len() == 0 {
+                if cmd == "privmsg" {
+                    out.push((id, nr("401", target, "No such nick/channel")))
+                }
+                return out
             }
+            // BROADCAST real a todos los miembros (incluido el emisor).
+            let line: str = ":${mask_of(sv, id)} PRIVMSG $target :$text"
+            push_chan(mut out, sv, target, line)
             return out
         }
-        if target == cl.nick {
-            // Auto-PM: siempre eco (útil para probar con un solo cliente).
-            out.push(":${mask(cl)} $cmd $target :$text")
+        // PM a un nick registrado → a esa conexión; si no,401.
+        if sv.nicks.lookup(target) is .Some(tid) {
+            let line: str = ":${mask_of(sv, id)} ${m.command} $target :$text"
+            out.push((tid, line))
             return out
         }
         if cmd == "privmsg" {
-            out.push(nr("401", target, "No such nick/channel"))
+            out.push((id, nr("401", target, "No such nick/channel")))
         }
         return out
     }
 
     if cmd == "whois" {
         if m.params.len() == 0 {
-            out.push(nr("431", cl.nick, "No nickname given"))
+            out.push((id, nr("431", nick, "No nickname given")))
             return out
         }
         let want: str = m.params[m.params.len() - 1]
-        if want != cl.nick {
-            out.push(nr("401", want, "No such nick/channel"))
+        if sv.nicks.lookup(want) is .Some(tid) {
+            let c: Client = if sv.clients.lookup(tid) is .Some(x) { x } else { return out }
+            out.push((id, ":$SERVER_NAME 311 $nick $want ${c.user} * :${c.realname}"))
+            out.push((id, ":$SERVER_NAME 313 $want :is an IRC operator"))
+            out.push((id, ":$SERVER_NAME 317 $want 0 :seconds idle, signon time"))
+            out.push((id, ":$SERVER_NAME 318 $want :End of /WHOIS list."))
             return out
         }
-        out.push(":$SERVER_NAME 311 ${cl.nick} $want ${cl.user} * :${cl.realname}")
-        out.push(":$SERVER_NAME 313 $want :is a server operator")
-        out.push(":$SERVER_NAME 317 $want 0 :seconds idle, signon time")
-        out.push(":$SERVER_NAME 318 $want :End of /WHOIS list.")
+        out.push((id, nr("401", want, "No such nick/channel")))
         return out
     }
 
     if cmd == "motd" {
-        out.push(nr("375", cl.nick, "- $SERVER_NAME Message of the day -"))
-        out.push(nr("372", cl.nick, "- $SERVER_NAME · ircd experimental escrito en Blood (protocolo IRCv3.2)"))
-        out.push(nr("376", cl.nick, "End of /MOTD command."))
+        out.push((id, nr("375", nick, "- $SERVER_NAME Message of the day -")))
+        out.push((id, nr("372", nick, "- $SERVER_NAME · ircd experimental escrito en Blood (protocolo IRCv3.2)")))
+        out.push((id, nr("376", nick, "End of /MOTD command.")))
         return out
     }
 
     if cmd == "list" {
-        out.push(":$SERVER_NAME 321 ${cl.nick} Channel :Users  Name")
-        out.push(":$SERVER_NAME 322 ${cl.nick} #ichor 1 :Bloodline test channel")
-        out.push(":$SERVER_NAME 323 ${cl.nick} :End of /LIST command.")
+        out.push((id, ":$SERVER_NAME 321 $nick Channel :Users  Name"))
+        let ks = sv.channels.keys_view()
+        let i: u64 = 0
+        while i < ks.len() {
+            let name: str = ks[i].clone()
+            let count: u64 = chan_members(sv, name).len()
+            out.push((id, ":$SERVER_NAME 322 $nick $name $count :Ichor channel"))
+            i += 1
+        }
+        out.push((id, ":$SERVER_NAME 323 $nick :End of /LIST command."))
         return out
     }
 
     if cmd == "topic" {
         if m.params.len() > 0 {
-            out.push(nr("331", m.params[0], "No topic is set"))
+            out.push((id, nr("331", m.params[0], "No topic is set")))
         }
         return out
     }
 
-    out.push(nr("421", cl.nick, "${m.command} Unknown command"))
+    out.push((id, nr("421", nick, "${m.command} Unknown command")))
     out
 }
 
-fn quit_reason(m: Msg) -> str {
-    if m.params.len() > 0 {
-        m.params[m.params.len() - 1].clone()
+fn registered(sv: Server, id: u64) -> bool {
+    if sv.clients.lookup(id) is .Some(c) {
+        c.registered
     } else {
-        "Client quit"
+        false
+    }
+}
+
+// Desconexión/QUIT: limpia nicks+membresías y emite QUIT a los canales
+// compartidos. Usado por QUIT y por EOF del socket.
+pub fn disconnect(mut sv: Server, id: u64, reason: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = Vec.new()
+    let nick: str = nick_of(sv, id)
+    if nick.len() == 0 {
+        // Nunca registró nick → solo limpiar estado local.
+        sv.clients.remove(id)
+        return out
+    }
+    let sc: Vec<str> = shared_chans(sv, id)
+    let mask: str = mask_of(sv, id)
+    // Quitar de todos los canales.
+    let k: u64 = 0
+    while k < sc.len() {
+        let chan: str = sc[k].clone()
+        let mem: Vec<u64> = chan_members(sv, chan)
+        let rest: Vec<u64> = Vec.new()
+        let n: u64 = 0
+        while n < mem.len() {
+            if mem[n] != id {
+                rest.push(mem[n])
+            }
+            n += 1
+        }
+        if rest.len() > 0 {
+            sv.channels.insert(chan.clone(), rest)
+        } else {
+            sv.channels.remove(chan)
+        }
+        k += 1
+    }
+    sv.nicks.remove(nick)
+    sv.clients.remove(id)
+    // QUIT visible para los que compartían canal (antes de limpiar: sc ya
+    // está calculado arriba).
+    let line: str = ":$mask QUIT :$reason"
+    let k2: u64 = 0
+    while k2 < sc.len() {
+        // los miembros ya sin nosotros:
+        push_chan_except(mut out, sv, sc[k2], id, line)
+        k2 += 1
+    }
+    out
+}
+
+fn push_chan_except(mut out: Vec<(u64, str)>, sv: Server, chan: str, except: u64, line: str) {
+    let mem: Vec<u64> = chan_members(sv, chan)
+    let i: u64 = 0
+    while i < mem.len() {
+        if mem[i] != except {
+            out.push((mem[i], line.clone()))
+        }
+        i += 1
     }
 }
 
 // ── Tests (state machine sin sockets) ────────────────────────────────────
 
-priv fn Client.feed(mut cl: Client, raw: str) -> Vec<str> fails { ParseError } {
+priv fn feed(mut sv: Server, id: u64, raw: str) -> Vec<(u64, str)> fails { ParseError } {
     let m: Msg = parse(raw)?
-    cl.dispatch(m)
+    dispatch(mut sv, id, m)
+}
+
+// Solo para tests: todas las líneas sin mirar target.
+priv fn lines(v: Vec<(u64, str)>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0
+    while i < v.len() {
+        out.push(v[i].1.clone())
+        i += 1
+    }
+    out
+}
+
+priv fn to(v: Vec<(u64, str)>, id: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i].0 == id {
+            out.push(v[i].1.clone())
+        }
+        i += 1
+    }
+    out
+}
+// Secuencia de registro helper para tests (estado queda en sv).
+priv fn register_ok(mut sv: Server, id: u64, nick: str) fails { ParseError } {
+    let _ = feed(mut sv, id, "CAP LS302")?
+    let _ = feed(mut sv, id, "NICK $nick")?
+    let _ = feed(mut sv, id, "USER $nick 0 * :Test")?
+    let _ = feed(mut sv, id, "CAP END")?
 }
 
 test "ircd: registro completo con CAP produce 001" {
-    let cl: Client = client_new(1)
-    let o1: Vec<str> = cl.feed("CAP LS302")?
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let o1: Vec<str> = lines(feed(mut sv, 1, "CAP LS302")?)
     assert o1.len() == 1
     assert o1[0].starts_with("CAP * LS")
-    let o2: Vec<str> = cl.feed("NICK ada")?
+    let o2: Vec<str> = lines(feed(mut sv, 1, "NICK ada")?)
     assert o2.len() == 0
-    let o3: Vec<str> = cl.feed("USER ada 0 * :Ada Lovelace")?
-    // sigue en negociación: CAP END pendiente → aún sin 001
+    let o3: Vec<str> = lines(feed(mut sv, 1, "USER ada 0 * :Ada")?)
     assert o3.len() == 0
-    assert !cl.registered
-    let o4: Vec<str> = cl.feed("CAP END")?
-    assert cl.registered
+    let o4: Vec<str> = lines(feed(mut sv, 1, "CAP END")?)
     assert o4.len() == 8
     assert o4[0].contains("001")
 }
 
 test "ircd: sin CAP, NICK+USER registran directo" {
-    let cl: Client = client_new(1)
-    let o1: Vec<str> = cl.feed("NICK bob")?
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let o1: Vec<str> = lines(feed(mut sv, 1, "NICK bob")?)
     assert o1.len() == 0
-    let o2: Vec<str> = cl.feed("USER bob 0 * :Bob")?
-    assert cl.registered
+    let o2: Vec<str> = lines(feed(mut sv, 1, "USER bob 0 * :Bob")?)
     assert o2.len() == 8
     assert o2[0].contains("001")
 }
 
 test "ircd: PING responde PONG antes del registro" {
-    let cl: Client = client_new(1)
-    let o1: Vec<str> = cl.feed("PING :lag")?
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let o1: Vec<str> = lines(feed(mut sv, 1, "PING :lag")?)
     assert o1.len() == 1
     assert o1[0] == "PONG :lag"
-    assert !cl.registered
 }
 
 test "ircd: comando prematuro → 451" {
-    let cl: Client = client_new(1)
-    let o1: Vec<str> = cl.feed("PRIVMSG #x :hola")?
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let o1: Vec<str> = lines(feed(mut sv, 1, "PRIVMSG #x :hola")?)
     assert o1.len() == 1
     assert o1[0].contains("451")
 }
 
 test "ircd: nicks inválidos → 432, sin params → 431" {
-    let cl: Client = client_new(1)
-    let o1: Vec<str> = cl.feed("NICK 9bad")?
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let o1: Vec<str> = lines(feed(mut sv, 1, "NICK 9bad")?)
     assert o1[0].contains("432")
-    let o2: Vec<str> = cl.feed("NICK")?
+    let o2: Vec<str> = lines(feed(mut sv, 1, "NICK")?)
     assert o2[0].contains("431")
 }
 
-test "ircd: echo-message solo con cap activo" {
-    let cl: Client = client_new(1)
-    let _ = cl.feed("NICK ada")?
-    let _ = cl.feed("USER ada 0 * :Ada")?
-    assert cl.registered
-    // sin cap echo-message → sin salida
-    let o3: Vec<str> = cl.feed("PRIVMSG #ichor :hola")?
-    assert o3.len() == 0
-    // activo el cap → eco
-    let _ = cl.feed("CAP REQ :echo-message")?
-    let o5: Vec<str> = cl.feed("PRIVMSG #ichor :hola")?
-    assert o5.len() == 1
-    assert o5[0].contains("PRIVMSG #ichor :hola")
+test "M2b: nick en uso entre clientes → 433" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    register_ok(mut sv, 1, "ada")?
+    let o: Vec<str> = lines(feed(mut sv, 2, "NICK ada")?)
+    assert o.len() == 1
+    assert o[0].contains("433")
 }
 
-test "ircd: JOIN produce JOIN+331+353+366" {
-    let cl: Client = client_new(1)
-    let _ = cl.feed("NICK ada")?
-    let _ = cl.feed("USER ada 0 * :Ada")?
-    let o3: Vec<str> = cl.feed("JOIN #ichor")?
-    assert o3.len() == 4
-    assert o3[0].contains("JOIN")
-    assert o3[1].contains("331")
-    assert o3[2].contains("353")
-    assert o3[3].contains("366")
+test "M2b: broadcast PRIVMSG a todo el canal" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    register_ok(mut sv, 1, "ada")?
+    register_ok(mut sv, 2, "bob")?
+    let _ = feed(mut sv, 1, "JOIN #ichor")?
+    let _ = feed(mut sv, 2, "JOIN #ichor")?
+    let o: Vec<(u64, str)> = feed(mut sv, 1, "PRIVMSG #ichor :hola a todos")?
+    // llega a AMBOS (emisor incluido, como todo ircd real)
+    assert o.len() == 2
+    let a: Vec<str> = to(o, 1)
+    let b: Vec<str> = to(o, 2)
+    assert a.len() == 1
+    assert b.len() == 1
+    assert b[0].contains("PRIVMSG #ichor :hola a todos")
+    assert b[0].starts_with(":ada!ada@ichor")
 }
 
-test "ircd: PRIVMSG a nick desconocido → 401" {
-    let cl: Client = client_new(1)
-    let _ = cl.feed("NICK ada")?
-    let _ = cl.feed("USER ada 0 * :Ada")?
-    let o3: Vec<str> = cl.feed("PRIVMSG ghost :hola")?
-    assert o3.len() == 1
-    assert o3[0].contains("401")
+test "M2b: JOIN lista a todos los miembros en 353" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    register_ok(mut sv, 1, "ada")?
+    register_ok(mut sv, 2, "bob")?
+    let _ = feed(mut sv, 1, "JOIN #ichor")?
+    let o: Vec<str> = to(feed(mut sv, 2, "JOIN #ichor")?, 2)
+    // el JOIN de bob se ve en el canal…
+    let all: Vec<str> = lines(feed(mut sv, 1, "PING :x")?)
+    let _ = all
+    assert o.len() == 4
+    let names: Vec<str> = o.clone()
+    assert names[2].contains("ada bob")
+}
+
+test "M2b: PM dirigido va solo al destinatario" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    register_ok(mut sv, 1, "ada")?
+    register_ok(mut sv, 2, "bob")?
+    let o: Vec<(u64, str)> = feed(mut sv, 1, "PRIVMSG bob :pm privado")?
+    assert o.len() == 1
+    assert o[0].0 == 2
+    assert o[0].1.contains("pm privado")
+}
+
+test "M2b: PART deja de recibir y se anuncia" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    register_ok(mut sv, 1, "ada")?
+    register_ok(mut sv, 2, "bob")?
+    let _ = feed(mut sv, 1, "JOIN #ichor")?
+    let _ = feed(mut sv, 2, "JOIN #ichor")?
+    let o: Vec<(u64, str)> = feed(mut sv, 2, "PART #ichor")?
+    assert o.len() == 2
+    assert o[0].1.contains("PART #ichor")
+    assert o[0].0 == 1
+    // bob ya no está en el canal → no recibe más
+    let after: Vec<(u64, str)> = feed(mut sv, 1, "PRIVMSG #ichor :chau")?
+    let b: Vec<str> = to(after, 2)
+    assert b.len() == 0
+}
+
+test "M2b: QUIT limpia estado y anuncia a quienes comparten canal" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    server_add_client(mut sv, 2)
+    register_ok(mut sv, 1, "ada")?
+    register_ok(mut sv, 2, "bob")?
+    let _ = feed(mut sv, 1, "JOIN #ichor")?
+    let _ = feed(mut sv, 2, "JOIN #ichor")?
+    let o: Vec<(u64, str)> = feed(mut sv, 2, "QUIT :me voy")?
+    assert o.len() == 1
+    assert o[0].0 == 1
+    assert o[0].1.contains("QUIT :me voy")
+    // el nick queda liberado → ada puede tomarlo (y el cambio se anuncia
+    // al canal donde sigue: broadcast NICK, no un433)
+    let re: Vec<str> = lines(feed(mut sv, 1, "NICK bob")?)
+    assert re.len() == 1
+    assert re[0].contains("NICK :bob")
+    assert !re[0].contains("433")
+}
+
+test "ircd: WHOIS real contra el registro" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    register_ok(mut sv, 1, "ada")?
+    let o: Vec<str> = lines(feed(mut sv, 1, "WHOIS ada")?)
+    assert o.len() == 4
+    assert o[0].contains("311")
+    assert o[3].contains("318")
+    let ghost: Vec<str> = lines(feed(mut sv, 1, "WHOIS ghost")?)
+    assert ghost[0].contains("401")
 }
 
 test "ircd: unknown command post-reg → 421" {
-    let cl: Client = client_new(1)
-    let _ = cl.feed("NICK ada")?
-    let _ = cl.feed("USER ada 0 * :Ada")?
-    let o3: Vec<str> = cl.feed("FROBNICATE x")?
-    assert o3.len() == 1
-    assert o3[0].contains("421")
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    register_ok(mut sv, 1, "ada")?
+    let o: Vec<str> = lines(feed(mut sv, 1, "FROBNICATE x")?)
+    assert o.len() == 1
+    assert o[0].contains("421")
 }

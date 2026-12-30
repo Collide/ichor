@@ -1,12 +1,17 @@
 namespace ircv32
 
-// Capa de red del ircd M2a (BLOODLINE-002): una task por conexión, fd
-// no-bloqueante + polling corto en EAGAIN. Sin estado compartido entre
-// conexiones → sin broadcast entre clientes aún (BLOODLINE-016 = M2b con
-// Shared<Mutex<Server>>). Puerto = registro L0KL `bloodline-ircd` (34122).
+// Capa de red M2b (BLOODLINE-016): EVENT LOOP single-thread — un solo loop
+// atiende accept + lecturas de TODAS las conexiones con fds no-bloqueantes.
+// Sin fork (los fds lineales viven en `fds`, un Vec lineal paralelo a
+// `owners`) y sin queues: los broadcasts de dispatch() se emiten en el mismo
+// tick. Latencia de broadcast ≤ una vuelta del loop (~2ms en idle).
+//
+// Map exige Discard → los Fd lineales NO viven en Map: patrón
+// Vec.new_linear<Fd> + Vec<u64> (ids paralelos) + swap/try_remove.
 
 pub const PORT: u16 = 34122
 const MAX_LINE: u64 = 8192
+const IDLE_SLEEP_MS: u64 = 2
 
 fn find_nl(b: Vec<u8>) -> Option<u64> {
     let i: u64 = 0
@@ -26,96 +31,236 @@ fn send_line(fd: std.os.Fd, text: str) needs { std.os.Libc } fails { std.os.Errn
     std.os.send_all(fd, out.view_of())?
 }
 
-fn send_all_lines(fd: std.os.Fd, lines: Vec<str>) needs { std.os.Libc } fails { std.os.Errno } {
-    let i: u64 = 0
-    while i < lines.len() {
-        send_line(fd, lines[i])?
-        i += 1
+// Lectura no-bloqueante con códigos sentinela (evita casts y let-else):
+//   n>0      → bytes leídos
+//   0        → EOF (el peer cerró)
+//   u64::MAX → EAGAIN (sin datos ahora)
+//   MAX-1    → otro error de E/S
+fn read_conn(f: std.os.Fd, mut scratch: Vec<u8>) -> u64 needs { std.os.Libc } {
+    let r: Result<u64, std.os.Errno> = try { f.read(mut scratch)? }
+    if r.is_ok() {
+        r.ok() ?? 0
+    } else {
+        let e: std.os.Errno = r.err() ?? std.os.Errno { code: 0 }
+        if e.code == std.os.EAGAIN {
+            std.u64.MAX
+        } else {
+            std.u64.MAX - 1
+        }
     }
 }
 
-// Loop de vida de UNA conexión: leer → partir líneas → dispatch → escribir.
-fn serve_conn(move cfd: std.os.Fd, id: u64) needs { std.tasks.Tasks, std.os.Libc, std.sys.Stdio } fails { std.os.Errno } {
-    defer std.os.close_quiet(move cfd)
-    let chunk: Vec<u8> = Vec.filled(4096, 0u8)
-    let buf: Vec<u8> = Vec.new()
-    let cl: Client = client_new(id)
-    std.sys.Stdio.eprintln("conn #$id abierta")
+// Posición de `id` en el vec paralelo de owners.
+fn pos_of(owners: Vec<u64>, id: u64) -> Option<u64> {
+    let i: u64 = 0
+    while i < owners.len() {
+        if owners[i] == id {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+// Cierra la conexión `id`: saca el fd del vec lineal (consumo garantizado)
+// y su id del vec paralelo, en el mismo índice.
+fn close_conn(mut fds: Vec<std.os.Fd>, mut owners: Vec<u64>, id: u64) needs { std.os.Libc, std.sys.Stdio } {
+    if pos_of(owners, id) is .Some(pos) {
+        let gone: Option<std.os.Fd> = fds.try_remove(pos)
+        let _ = owners.try_remove(pos)
+        let .Some(fd) = gone else { return }
+        std.os.close_quiet(move fd)
+        std.sys.Stdio.eprintln("conn #$id cerrada")
+    }
+}
+
+fn close_fd(move fd: std.os.Fd) needs { std.os.Libc } {
+    std.os.close_quiet(move fd)
+}
+
+// Cierre total (defer de run_ircd): consume el vec lineal restante.
+fn close_all(move fds: Vec<std.os.Fd>) needs { std.os.Libc } {
+    std.Vec.drain_with(move fds, close_fd)
+}
+
+pub fn run_ircd() needs { std.os.Libc, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+    let listener: std.os.Fd = std.os.tcp_listen(0, PORT, 32)?
+    // defer ANTES de cualquier `?` posterior: si set_nonblocking falla, el
+    // fd igual se consume en el unwind.
+    defer std.os.close_quiet(move listener)
+    // El listener también no-bloqueante: si no, accept() se colgaría y el
+    // loop dejaría de atender a los clientes conectados.
+    std.os.set_nonblocking(listener)?
+    std.sys.Stdio.eprintln("ichor-ircd escuchando en 0.0.0.0:$PORT · IRCv3.2 experimental (Blood) · event-loop M2b")
+
+    let sv: Server = server_new()
+    let fds: Vec<std.os.Fd> = Vec.new_linear()
+    defer close_all(move fds)
+    let owners: Vec<u64> = Vec.new()
+    let bufs: Map<u64, Vec<u8>> = Map.new()
+    let scratch: Vec<u8> = Vec.filled(4096, 0u8)
+    let next_id: u64 = 1
+
     loop {
-        let r: Result<u64, std.os.Errno> = try { cfd.read(mut chunk)? }
-        if r.is_ok() {
-            let .Some(n) = r.ok() else { break }
-            if n == 0 {
-                break
-            }
-            buf.append_copy(chunk.slice(0, n))
-        } else {
-            let .Some(e) = r.err() else { break }
-            if e.code == std.os.EAGAIN {
-                std.tasks.sleep(std.time.millis(2)) ?? ()
-            } else {
-                break
-            }
-        }
-        if buf.len() > MAX_LINE {
-            buf.clear()
-        }
-        // Procesar todas las líneas completas acumuladas.
-        loop {
-            let nl: Option<u64> = find_nl(buf)
-            if nl is .None {
-                break
-            }
-            let pos: u64 = nl ?? 0
-            let line_v: Vec<u8> = buf.slice(0, pos)
-            let rest: Vec<u8> = buf.slice(pos + 1, buf.len())
-            buf = rest
-            let line: Option<str> = as_str(line_v)
-            if line is .Some(s) {
-                let pm: Option<Msg> = try {
-                    let m: Msg = parse(s)?
-                    .Some(m)
-                } catch {
-                    ParseError.Empty => .None
-                    ParseError.NoCommand => .None
-                    ParseError.BadPrefix => .None
-                    ParseError.BadCommand => .None
-                    ParseError.BadTag => .None
-                    ParseError.TooManyParams => .None
-                    ParseError.RawEol => .None
+        let events: u64 = 0
+
+        //1. aceptar conexiones pendientes (EAGAIN = ninguna nueva)
+        let acc: Option<std.os.Fd> = try {
+            let f: std.os.Fd = std.os.accept_nonblocking(listener)?
+            .Some(f)
+        } catch {
+            e => {
+                if e.code == std.os.EAGAIN {
+                    .None
+                } else {
+                    fail e
                 }
-                if pm is .Some(m) {
-                    let outs: Vec<str> = cl.dispatch(m)
-                    send_all_lines(cfd, outs)?
-                    if std.text.ascii_lower_str(m.command) == "quit" {
-                        std.sys.Stdio.eprintln("conn #$id: quit")
-                        return
+            }
+        }
+        match move acc {
+            .Some(cfd) => {
+                let id: u64 = next_id
+                next_id += 1
+                fds.push_linear(cfd)
+                owners.push(id)
+                bufs.insert(id, Vec.new())
+                server_add_client(mut sv, id)
+                std.sys.Stdio.eprintln("conn #$id abierta")
+                events += 1
+            }
+            .None => ()
+        }
+
+        //2. snapshot de ids + lectura no-bloqueante de cada conexión
+        let snap: Vec<u64> = Vec.new()
+        let si: u64 = 0
+        while si < owners.len() {
+            snap.push(owners[si])
+            si += 1
+        }
+        let dead: Vec<u64> = Vec.new()
+        let vs = fds.view_linear()
+        let ri: u64 = 0
+        while ri < snap.len() {
+            let id: u64 = snap[ri]
+            if pos_of(owners, id) is .Some(pos) {
+                if pos < vs.len() {
+                    let n: u64 = read_conn(vs[pos], mut scratch)
+                    if n == std.u64.MAX {
+                        // EAGAIN — sin datos
+                    } else if n == 0 || n == std.u64.MAX - 1 {
+                        dead.push(id)
+                    } else {
+                        if bufs.lookup(id) is .Some(b) {
+                            b.append_copy(scratch.slice(0, n))
+                            bufs.insert(id, b)
+                        }
+                        events += 1
                     }
                 }
             }
+            ri += 1
         }
-    }
-    std.sys.Stdio.eprintln("conn #$id cerrada")
-}
 
-// Acepta conexiones para siempre. M2a = SECUENCIAL (un cliente a la vez):
-// `fork` no puede capturar fds lineales (worker_violation) y resolverlo
-// requiere el diseño de M2b (poll loop con Fd en slots lineales, o
-// transferencia por Channel) — BLOODLINE-016.
-pub fn run_ircd() needs { std.tasks.Tasks, std.os.Libc, std.sys.Stdio } fails { std.os.Errno } {
-    let listener: std.os.Fd = std.os.tcp_listen(0, PORT, 32)?
-    defer std.os.close_quiet(move listener)
-    std.sys.Stdio.eprintln("ichor-ircd escuchando en 0.0.0.0:$PORT · IRCv3.2 experimental (Blood)")
-    let next_id: u64 = 1
-    loop {
-        let cfd: std.os.Fd = std.os.accept_nonblocking(listener)?
-        let id: u64 = next_id
-        next_id += 1
-        // Un error de E/S en UNA conexion (EPIPE/ECONNRESET al caerse el
-        // cliente) NUNCA puede matar al servidor: se loguea y se sigue.
-        let r: Result<(), std.os.Errno> = try { serve_conn(move cfd, id)? }
-        if r.is_err() {
-            std.sys.Stdio.eprintln("conn #$id: error de E/S ignorado (el servidor sigue)")
+        //3. extraer líneas completas y despachar (acá viven los broadcasts)
+        let pending: Vec<(u64, str)> = Vec.new()
+        let qi: u64 = 0
+        while qi < snap.len() {
+            let id: u64 = snap[qi]
+            if !dead.contains(id) {
+                if bufs.lookup(id) is .Some(work0) {
+                    let work: Vec<u8> = work0
+                    if work.len() > MAX_LINE {
+                        work.clear()
+                    }
+                    loop {
+                        let nl: Option<u64> = find_nl(work)
+                        if nl is .None {
+                            break
+                        }
+                        let pos: u64 = nl ?? 0
+                        let line_v: Vec<u8> = work.slice(0, pos)
+                        let rest: Vec<u8> = work.slice(pos + 1, work.len())
+                        work = rest
+                        let line: Option<str> = as_str(line_v)
+                        if line is .Some(txt) {
+                            let pm: Option<Msg> = try {
+                                let m: Msg = parse(txt)?
+                                .Some(m)
+                            } catch {
+                                ParseError.Empty => .None
+                                ParseError.NoCommand => .None
+                                ParseError.BadPrefix => .None
+                                ParseError.BadCommand => .None
+                                ParseError.BadTag => .None
+                                ParseError.TooManyParams => .None
+                                ParseError.RawEol => .None
+                            }
+                            if pm is .Some(m) {
+                                let is_quit: bool = std.text.ascii_lower_str(m.command) == "quit"
+                                let outs: Vec<(u64, str)> = dispatch(mut sv, id, m)
+                                let oi: u64 = 0
+                                while oi < outs.len() {
+                                    pending.push((outs[oi].0, outs[oi].1.clone()))
+                                    oi += 1
+                                }
+                                if is_quit {
+                                    dead.push(id)
+                                }
+                            }
+                        }
+                    }
+                    bufs.insert(id, work)
+                }
+            }
+            qi += 1
+        }
+
+        //4. desconexiones abruptas (EOF/error): limpiar estado + anunciar QUIT
+        let di: u64 = 0
+        while di < dead.len() {
+            let id: u64 = dead[di]
+            if sv.clients.lookup(id) is .Some(_) {
+                let outs: Vec<(u64, str)> = disconnect(mut sv, id, "Connection closed")
+                let oi: u64 = 0
+                while oi < outs.len() {
+                    pending.push((outs[oi].0, outs[oi].1.clone()))
+                    oi += 1
+                }
+            }
+            di += 1
+        }
+
+        //5. emitir pendientes (broadcast en el mismo tick)
+        let wi: u64 = 0
+        while wi < pending.len() {
+            let t: u64 = pending[wi].0
+            let txt: str = pending[wi].1.clone()
+            if !dead.contains(t) {
+                if pos_of(owners, t) is .Some(tpos) {
+                    let vs2 = fds.view_linear()
+                    if tpos < vs2.len() {
+                        let sr: Result<(), std.os.Errno> = try { send_line(vs2[tpos], txt)? }
+                        if sr.is_err() && !dead.contains(t) {
+                            dead.push(t)
+                        }
+                    }
+                }
+            }
+            wi += 1
+        }
+
+        //6. cerrar los fd muertos (consumo lineal garantizado)
+        let ci: u64 = 0
+        while ci < dead.len() {
+            close_conn(mut fds, mut owners, dead[ci])
+            bufs.remove(dead[ci])
+            ci += 1
+        }
+
+        //7. throttle: solo si la vuelta no hizo nada
+        if events == 0 && pending.len() == 0 {
+            std.tasks.sleep(std.time.millis(IDLE_SLEEP_MS.to_i64())) ?? ()
         }
     }
 }

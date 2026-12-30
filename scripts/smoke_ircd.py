@@ -49,10 +49,10 @@ assert any("JOIN" in l for l in jo), f"sin JOIN: {jo}"
 assert any(" 353 " in l for l in jo), "sin 353"
 assert any(" 366 " in l for l in jo), "sin 366"
 
-print("== 4. PRIVMSG sin echo-message (no debe eco) ==")
-send("PRIVMSG #ichor :hola sin eco")
+print("== 4. PRIVMSG al canal: el emisor lo ve por membresía (estándar) ==")
+send("PRIVMSG #ichor :hola a mi")
 noeco = recv_all(1.0)
-assert not any("hola sin eco" in l for l in noeco), f"eco inesperado: {noeco}"
+assert any("hola a mi" in l for l in noeco), f"sin eco por membresía: {noeco}"
 
 print("== 5. CAP REQ echo-message + PRIVMSG con eco ==")
 send("CAP REQ :echo-message")
@@ -80,4 +80,60 @@ try:
 except Exception:
     pass
 s.close()
+
+print("== 9. DOS CLIENTES CHATEANDO (broadcast M2b) ==")
+import time as _t
+
+def reg(nick):
+    c = socket.create_connection(("127.0.0.1", PORT), timeout=5)
+    c.settimeout(3.0)
+    for line in (f"NICK {nick}", f"USER {nick} 0 * :{nick} test"):
+        c.sendall(line.encode() + b"\r\n")
+    _t.sleep(0.6)
+    try:
+        c.recv(65536)
+    except socket.timeout:
+        pass
+    return c
+
+alice = reg("alice")
+bob = reg("bob")
+alice.sendall(b"JOIN #ichor\r\n")
+bob.sendall(b"JOIN #ichor\r\n")
+_t.sleep(0.8)
+try:
+    alice.recv(65536)
+    bob.recv(65536)
+except socket.timeout:
+    pass
+
+print("  >> alice: PRIVMSG #ichor :hola bob")
+alice.sendall(b"PRIVMSG #ichor :hola bob\r\n")
+_t.sleep(0.6)
+bob.settimeout(3.0)
+got_bob = bob.recv(65536).decode(errors="replace")
+print(f"  << bob recibe: {got_bob.strip()}")
+assert "hola bob" in got_bob, f"bob NO recibió el broadcast: {got_bob!r}"
+assert "alice" in got_bob, f"el remitente no viene identificado: {got_bob!r}"
+
+print("  >> bob: PRIVMSG alice :hola alice (PM)")
+bob.sendall(b"PRIVMSG alice :hola alice\r\n")
+_t.sleep(0.6)
+alice.settimeout(3.0)
+got_alice = alice.recv(65536).decode(errors="replace")
+print(f"  << alice recibe: {got_alice.strip()}")
+assert "hola alice" in got_alice, f"alice NO recibió el PM: {got_alice!r}"
+
+print("  >> bob: PART #ichor")
+bob.sendall(b"PART #ichor\r\n")
+_t.sleep(0.6)
+alice.settimeout(3.0)
+got_part = alice.recv(65536).decode(errors="replace")
+print(f"  << alice ve el PART: {got_part.strip()}")
+assert "PART" in got_part and "bob" in got_part, f"alice NO vio el PART: {got_part!r}"
+
+alice.sendall(b"QUIT :bye\r\n")
+bob.sendall(b"QUIT :bye\r\n")
+alice.close()
+bob.close()
 print("\nSMOKE E2E: TODO OK ✅")

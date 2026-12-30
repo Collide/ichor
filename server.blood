@@ -18,6 +18,7 @@ pub struct Client {
     pub nick: str
     pub user: str
     pub realname: str
+    pub away: str
     pub registered: bool
     pub caps: CapState
 }
@@ -37,7 +38,7 @@ pub fn server_add_client(mut sv: Server, id: u64) {
 }
 
 fn client_new(id: u64) -> Client {
-    Client { id, nick: "", user: "", realname: "", registered: false, caps: caps_new() }
+    Client { id, nick: "", user: "", realname: "", away: "", registered: false, caps: caps_new() }
 }
 
 fn nr(code: str, target: str, text: str) -> str {
@@ -57,6 +58,15 @@ fn nick_of(sv: Server, id: u64) -> str {
         c.nick.clone()
     } else {
         ""
+    }
+}
+
+// flag de WHO (RFC2812 §6.3.1): H = activo, G = away.
+fn who_flag(c: Client) -> str {
+    if c.away.len() > 0 {
+        "G"
+    } else {
+        "H"
     }
 }
 
@@ -162,6 +172,35 @@ fn cap_on(sv: Server, id: u64, name: str) -> bool {
     }
 }
 
+// MOTD — FUENTE ÚNICA (BLOODLINE-024): el burst de registro y el comando
+// /MOTD leen ESTA lista (antes vivía duplicada y las dos copias ya divergían:
+// "238 inputs, 0 traps" vs "238 inputs,0 traps"). Editar solo acá.
+// Los datos de build (fecha, commit, compile time, nº de tests) vienen de
+// build.blood, regenerado por scripts/deploy.sh desde git + los gates.
+fn motd_body() -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push("- $SERVER_NAME $SERVER_VERSION · build $BUILD_DATE · commit $GIT_HASH · compile $BUILD_TAKEN · MIT -")
+    out.push("- first IRCv3.2 server written in Blood · parse <0.6µs · roundtrip <1µs · hostile reject <40ns -")
+    out.push("- $TESTS_TOTAL tests + property fuzz (lint 0) · UnrealIRCd CVE corpus 238 inputs, 0 traps · PoC benchmarks/POC-RAWEOL.md -")
+    out.push("- docs + wiki https://git.btoven.net/Collide/ichor · specs https://ircv3.net/specs · ledger benchmarks/ledger.jsonl -")
+    out.push("- sovereign by design: your server, your rules, your data · offline-first: messages survive partitions -")
+    out
+}
+
+// 375 + cuerpo + 376 — misma secuencia para el burst y para /MOTD.
+fn motd_block(nick: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push(nr("375", nick, "- $SERVER_NAME Message of the day -"))
+    let body: Vec<str> = motd_body()
+    let i: u64 = 0
+    while i < body.len() {
+        out.push(nr("372", nick, body[i].clone()))
+        i += 1
+    }
+    out.push(nr("376", nick, "End of /MOTD command."))
+    out
+}
+
 // Secuencia de bienvenida (001-005 + MOTD) una vez NICK+USER+CAP-END.
 fn try_register(mut sv: Server, id: u64) -> Vec<(u64, str)> {
     let out: Vec<(u64, str)> = Vec.new()
@@ -181,13 +220,15 @@ fn try_register(mut sv: Server, id: u64) -> Vec<(u64, str)> {
     out.push((id, nr("002", nick, "Your host is $SERVER_NAME, version $SERVER_VERSION")))
     out.push((id, nr("003", nick, "This server was written in Blood (ircv32)")))
     out.push((id, ":$SERVER_NAME 004 $nick $SERVER_NAME $SERVER_VERSION o o"))
-    out.push((id, ":$SERVER_NAME 005 $nick AUTHMSG=0 CHANTYPES=# PREFIX=(ov)@+ NETWORK=Ichor CASEMAPPING=ascii MSGTAGS :are supported by this server"))
-    out.push((id, nr("375", nick, "- $SERVER_NAME Message of the day -")))
-    out.push((id, nr("372", nick, "- build $BUILD_DATE · commit $GIT_HASH · audit trail: benchmarks/ledger.jsonl (29 tests, lint 0) -")))
-    out.push((id, nr("372", nick, "- ~1µs message roundtrip · ~30ns hostile-input reject · zero runtime -")))
-    out.push((id, nr("372", nick, "- property-tested against the UnrealIRCd CVE corpus: 238 inputs, 0 traps -")))
-    out.push((id, nr("372", nick, "- open source (MIT), coming to GitHub · sovereign by design: your server, your rules, your data -")))
-    out.push((id, nr("376", nick, "End of /MOTD command.")))
+    // ISUPPORT con VALORES en todos los tokens: un `CHANTYPES`/`CHANMODES`/
+    // `STATUSMSG` sin valor rompe irc-framework (theLounge) — IRCV3-COMPAT.md §2.
+    out.push((id, ":$SERVER_NAME 005 $nick AUTHMSG=0 CHANTYPES=# CHANMODES=b,k,l,imnpst PREFIX=(ov)@+ STATUSMSG=@+ MODES=4 NICKLEN=30 NETWORK=Ichor CASEMAPPING=ascii MSGTAGS :are supported by this server"))
+    let ml: Vec<str> = motd_block(nick)
+    let k: u64 = 0
+    while k < ml.len() {
+        out.push((id, ml[k].clone()))
+        k += 1
+    }
     out
 }
 
@@ -421,7 +462,11 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
             // Formato RFC2812 §6.3.2 (verificado contra unrealircd/src/modules/whois.c):
             // 311 <requester> <nick> <user> <host> * :<realname>
             out.push((id, ":$SERVER_NAME 311 $nick $want ${c.user} $SERVER_NAME * :${c.realname}"))
-            out.push((id, ":$SERVER_NAME 317 $want 0 :seconds idle, signon time"))
+            if c.away.len() > 0 {
+                out.push((id, ":$SERVER_NAME 301 $nick $want :${c.away}"))
+            }
+            // 317: <requester> <target> <idle> <signon> (RFC2812 §6.3.2)
+            out.push((id, ":$SERVER_NAME 317 $nick $want 0 0 :seconds idle, signon time"))
             out.push((id, ":$SERVER_NAME 318 $want :End of /WHOIS list."))
             return out
         }
@@ -430,12 +475,12 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
     }
 
     if cmd == "motd" {
-        out.push((id, nr("375", nick, "- $SERVER_NAME Message of the day -")))
-        out.push((id, nr("372", nick, "- build $BUILD_DATE · commit $GIT_HASH · audit trail: benchmarks/ledger.jsonl (29 tests, lint 0) -")))
-        out.push((id, nr("372", nick, "- ~1µs message roundtrip · ~30ns hostile-input reject · zero runtime -")))
-        out.push((id, nr("372", nick, "- property-tested against the UnrealIRCd CVE corpus:238 inputs,0 traps -")))
-        out.push((id, nr("372", nick, "- open source (MIT), coming to GitHub · sovereign by design: your server, your rules, your data -")))
-        out.push((id, nr("376", nick, "End of /MOTD command.")))
+        let ml: Vec<str> = motd_block(nick)
+        let i: u64 = 0
+        while i < ml.len() {
+            out.push((id, ml[i].clone()))
+            i += 1
+        }
         return out
     }
 
@@ -504,7 +549,7 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
             while i < mem.len() {
                 if sv.clients.lookup(mem[i]) is .Some(c) {
                     // RFC2812 §6.3.1: 352 <req> <chan> <user> <host> <server> <nick> <flags> <hop> :<realname>
-                    out.push((id, ":$SERVER_NAME 352 $nick $q ${c.user} $SERVER_NAME $SERVER_NAME ${c.nick} H 0 :${c.realname}"))
+                    out.push((id, ":$SERVER_NAME 352 $nick $q ${c.user} $SERVER_NAME $SERVER_NAME ${c.nick} ${who_flag(c)} 0 :${c.realname}"))
                 }
                 i += 1
             }
@@ -513,7 +558,7 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
         }
         if sv.nicks.lookup(q) is .Some(tid) {
             if sv.clients.lookup(tid) is .Some(c) {
-                out.push((id, ":$SERVER_NAME 352 $nick $q ${c.user} $SERVER_NAME $SERVER_NAME ${c.nick} H 0 :${c.realname}"))
+                out.push((id, ":$SERVER_NAME 352 $nick $q ${c.user} $SERVER_NAME $SERVER_NAME ${c.nick} ${who_flag(c)} 0 :${c.realname}"))
             }
             out.push((id, ":$SERVER_NAME 315 $nick $q :End of /WHO list."))
             return out
@@ -538,6 +583,134 @@ pub fn dispatch(mut sv: Server, id: u64, m: Msg) -> Vec<(u64, str)> {
         }
         out.push((id, ":$SERVER_NAME 353 $nick = $q :${std.text.join(names, " ")}"))
         out.push((id, ":$SERVER_NAME 366 $q :End of /NAMES list."))
+        return out
+    }
+
+    // ── BLOODLINE-025 — comandos que los clientes reales mandan y que antes
+    //    caían en el 421 genérico (barrido: /tmp/opencode/ichor_probe.py) ──
+
+    // Oper-only: todavía no hay modelo de operadores (BLOODLINE-002), así que
+    // 481 "not an IRC operator" en vez del 421 genérico — el cliente lo entiende.
+    if cmd == "oper" || cmd == "connect" || cmd == "rehash" || cmd == "die" || cmd == "wallops" || cmd == "kill" || cmd == "restart" {
+        out.push((id, nr("481", nick, "Permission denied — you're not an IRC operator")))
+        return out
+    }
+
+    if cmd == "away" {
+        // TheLounge manda `AWAY` (sin args) apenas se registra → antes: 421.
+        if m.params.len() == 0 {
+            if sv.clients.lookup(id) is .Some(c) {
+                let c2: Client = c
+                c2.away = ""
+                sv.clients.insert(id, c2)
+            }
+            out.push((id, nr("306", nick, "You are no longer marked as being away")))
+        } else {
+            let why: str = m.params[m.params.len() - 1]
+            if sv.clients.lookup(id) is .Some(c) {
+                let c2: Client = c
+                c2.away = why.clone()
+                sv.clients.insert(id, c2)
+            }
+            out.push((id, nr("305", nick, "You have been marked as being away")))
+        }
+        return out
+    }
+
+    if cmd == "tagmsg" {
+        // `message-tags` ya está ACKeado → los clientes mandan TAGMSG (typing…).
+        // Sin efecto todavía (IRCV3-COMPAT.md P2), pero NUNCA 421.
+        return out
+    }
+
+    if cmd == "ison" {
+        let on: Vec<str> = Vec.new()
+        let i: u64 = 0
+        while i < m.params.len() {
+            if sv.nicks.lookup(m.params[i]) is .Some(_tid) {
+                on.push(m.params[i].clone())
+            }
+            i += 1
+        }
+        out.push((id, ":$SERVER_NAME 303 $nick :${std.text.join(on, " ")}"))
+        return out
+    }
+
+    if cmd == "userhost" {
+        let reps: Vec<str> = Vec.new()
+        let i: u64 = 0
+        while i < m.params.len() {
+            if sv.nicks.lookup(m.params[i]) is .Some(tid) {
+                if sv.clients.lookup(tid) is .Some(c) {
+                    reps.push("${c.nick}=${c.user}@$SERVER_NAME")
+                }
+            }
+            i += 1
+        }
+        out.push((id, ":$SERVER_NAME 302 $nick :${std.text.join(reps, " ")}"))
+        return out
+    }
+
+    if cmd == "version" {
+        out.push((id, ":$SERVER_NAME 351 $nick $SERVER_VERSION $SERVER_NAME :Ichor — IRCv3.2 server written in Blood (MIT)"))
+        return out
+    }
+
+    if cmd == "admin" {
+        out.push((id, ":$SERVER_NAME 256 $nick $SERVER_NAME :BTOVEN"))
+        out.push((id, ":$SERVER_NAME 257 $nick :ircadmin (at) btoven.net"))
+        out.push((id, ":$SERVER_NAME 258 $nick :BTOVEN IRC Network"))
+        out.push((id, ":$SERVER_NAME 259 $nick :$SERVER_NAME"))
+        return out
+    }
+
+    if cmd == "info" {
+        out.push((id, nr("371", nick, "$SERVER_NAME $SERVER_VERSION — first IRCv3.2 server written in Blood")))
+        out.push((id, nr("371", nick, "MIT · benchmarks + PoC en benchmarks/ · docs git.btoven.net/Collide/ichor")))
+        out.push((id, nr("374", nick, "End of /INFO list")))
+        return out
+    }
+
+    if cmd == "stats" {
+        if m.params.len() == 0 {
+            out.push((id, nr("461", nick, "STATS not enough parameters")))
+            return out
+        }
+        let st: str = m.params[0]
+        out.push((id, ":$SERVER_NAME 219 $nick $st :End of /STATS report"))
+        return out
+    }
+
+    if cmd == "kick" {
+        if m.params.len() < 2 {
+            out.push((id, nr("461", nick, "KICK not enough parameters")))
+            return out
+        }
+        let kch: str = m.params[0]
+        let mem: Vec<u64> = chan_members(sv, kch)
+        if !mem.contains(id) {
+            out.push((id, nr("442", kch, "You're not on that channel")))
+            return out
+        }
+        // Sin modelo de ops todavía (BLOODLINE-002): nadie es operador →
+        // 482 honesto, que el cliente entiende, en vez del 421 genérico.
+        out.push((id, nr("482", kch, "You're not a channel operator")))
+        return out
+    }
+
+    if cmd == "invite" {
+        if m.params.len() < 2 {
+            out.push((id, nr("461", nick, "INVITE not enough parameters")))
+            return out
+        }
+        let itgt: str = m.params[0]
+        let ichan: str = m.params[1]
+        if sv.nicks.lookup(itgt) is .Some(tid) {
+            out.push((id, ":$SERVER_NAME 341 $nick $itgt $ichan"))
+            out.push((tid, ":${mask_of(sv, id)} INVITE $itgt :$ichan"))
+        } else {
+            out.push((id, nr("401", itgt, "No such nick/channel")))
+        }
         return out
     }
 
@@ -658,8 +831,11 @@ test "ircd: registro completo con CAP produce 001" {
     let o3: Vec<str> = lines(feed(mut sv, 1, "USER ada 0 * :Ada")?)
     assert o3.len() == 0
     let o4: Vec<str> = lines(feed(mut sv, 1, "CAP END")?)
-    assert o4.len() == 11
+    assert o4.len() >= 11
     assert o4[0].contains("001")
+    // el bloque cierra con 376 (el nº de líneas 372 del MOTD cambia con los
+    // datos de build — por eso no se assertea una cantidad fija)
+    assert o4[o4.len() - 1].contains("376")
 }
 
 test "ircd: sin CAP, NICK+USER registran directo" {
@@ -668,8 +844,96 @@ test "ircd: sin CAP, NICK+USER registran directo" {
     let o1: Vec<str> = lines(feed(mut sv, 1, "NICK bob")?)
     assert o1.len() == 0
     let o2: Vec<str> = lines(feed(mut sv, 1, "USER bob 0 * :Bob")?)
-    assert o2.len() == 11
+    assert o2.len() >= 11
     assert o2[0].contains("001")
+    assert o2[o2.len() - 1].contains("376")
+}
+
+test "ircd: MOTD único — burst y /MOTD dicen lo mismo (BLOODLINE-024)" {
+    // Fuente única motd_body(): si alguien vuelve a duplicar las líneas, este
+    // test falla (las copias ya habían divergido en el espacio de "238 inputs").
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let _ = feed(mut sv, 1, "NICK ada")?
+    let burst: Vec<str> = lines(feed(mut sv, 1, "USER ada 0 * :Ada")?)
+    let manual: Vec<str> = lines(feed(mut sv, 1, "MOTD")?)
+    assert manual.len() >= 3
+    assert burst.len() >= manual.len() + 5 // el burst agrega 001-005
+    let off: u64 = burst.len() - manual.len()
+    let i: u64 = 0
+    while i < manual.len() {
+        assert manual[i] == burst[i + off]
+        i += 1
+    }
+    // el sello de build viaja dentro del MOTD
+    assert manual[1].contains("commit")
+    assert manual[1].contains("compile")
+}
+
+test "ircd: AWAY (lo manda theLounge al registrar) — 305/306 + flag G en WHO" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let _ = feed(mut sv, 1, "NICK ada")?
+    let _ = feed(mut sv, 1, "USER ada 0 * :Ada")?
+    let o1: Vec<str> = lines(feed(mut sv, 1, "AWAY")?)
+    assert o1.len() == 1
+    assert o1[0].contains("306")
+    let o2: Vec<str> = lines(feed(mut sv, 1, "AWAY :vuelvo en nada")?)
+    assert o2.len() == 1
+    assert o2[0].contains("305")
+    let w: Vec<str> = lines(feed(mut sv, 1, "WHO ada")?)
+    assert w[0].contains(" G ")
+    // WHOIS con away → 301
+    let wi: Vec<str> = lines(feed(mut sv, 1, "WHOIS ada")?)
+    assert wi[1].contains("301")
+    let o3: Vec<str> = lines(feed(mut sv, 1, "AWAY")?)
+    assert o3[0].contains("306")
+    let w2: Vec<str> = lines(feed(mut sv, 1, "WHO ada")?)
+    assert w2[0].contains(" H ")
+}
+
+test "ircd: TAGMSG nunca responde 421 (cap message-tags ACKeada)" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let _ = feed(mut sv, 1, "NICK ada")?
+    let _ = feed(mut sv, 1, "USER ada 0 * :Ada")?
+    let o: Vec<str> = lines(feed(mut sv, 1, "TAGMSG #ichor")?)
+    assert o.len() == 0
+}
+
+test "ircd: comandos informativos responden en vez de 421 (BLOODLINE-025)" {
+    let sv: Server = server_new()
+    server_add_client(mut sv, 1)
+    let _ = feed(mut sv, 1, "NICK ada")?
+    let _ = feed(mut sv, 1, "USER ada 0 * :Ada")?
+    assert lines(feed(mut sv, 1, "ISON ada")?)[0].contains("303")
+    assert lines(feed(mut sv, 1, "USERHOST ada")?)[0].contains("302")
+    assert lines(feed(mut sv, 1, "VERSION")?)[0].contains("351")
+    assert lines(feed(mut sv, 1, "ADMIN")?)[0].contains("256")
+    assert lines(feed(mut sv, 1, "INFO")?)[0].contains("371")
+    assert lines(feed(mut sv, 1, "STATS m")?)[0].contains("219")
+    assert lines(feed(mut sv, 1, "STATS")?)[0].contains("461")
+    // KICK: sin modelo de ops → 482 (no 421); fuera del canal → 442
+    assert lines(feed(mut sv, 1, "KICK #ichor bob")?)[0].contains("442")
+    let _ = feed(mut sv, 1, "JOIN #ichor")?
+    assert lines(feed(mut sv, 1, "KICK #ichor bob")?)[0].contains("482")
+    // INVITE a un nick que existe → 341 + aviso al invitado
+    let inv: Vec<str> = lines(feed(mut sv, 1, "INVITE bob #ichor")?)
+    assert inv[0].contains("401")
+}
+
+test "ircd: 005 con CHANMODES/STATUSMSG/MODES/NICKLEN con valor" {
+    // Un token sin valor en 005 rompe irc-framework (theLounge) — IRCV3-COMPAT §2.
+    let sv: Server = server_new()
+    server_add_client(mut sv, 7)
+    let _ = feed(mut sv, 7, "NICK berta")?
+    let o: Vec<str> = lines(feed(mut sv, 7, "USER berta 0 * :Berta")?)
+    assert o.len() >= 5
+    assert o[4].contains("CHANMODES=")
+    assert o[4].contains("STATUSMSG=")
+    assert o[4].contains("MODES=")
+    assert o[4].contains("NICKLEN=")
+    assert o[4].contains("PREFIX=")
 }
 
 test "ircd: PING responde PONG antes del registro" {

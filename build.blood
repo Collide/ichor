@@ -1,6 +1,9 @@
 namespace ircv32
 
-// Generado desde git HEAD (scripts/deploy.sh lo mantiene al día; commitear
-// junto al push). Fuente de verdad: git log -1 + rev-parse.
+// Generado por scripts/deploy.sh (0b) — git HEAD + duración del build + nº
+// de tests de los gates. Commitear junto al push: mismo HEAD + mismos gates
+// → mismo contenido → sin drift. Fuente de verdad: git y `blood test`.
 pub const BUILD_DATE: str = "2026-12-30"
-pub const GIT_HASH: str = "8fa386c"
+pub const GIT_HASH: str = "d015375"
+pub const BUILD_TAKEN: str = "~2s"
+pub const TESTS_TOTAL: str = "39"

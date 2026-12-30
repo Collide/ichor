@@ -20,6 +20,10 @@ corpus:
 bench:
 	bash scripts/bench.sh $(SEEDS)
 
+## ircd: arranca el ircd experimental (puerto L0KL bloodline-ircd = 34122)
+ircd:
+	blood run -- ircd
+
 ## micro: costo por mensaje en ns/op (parse/format/roundtrip, BL-B6)
 micro:
 	blood bench
@@ -27,3 +31,9 @@ micro:
 ## demo: ejemplo funcional del README (blood.so)
 demo:
 	blood run
+
+## smoke-ircd: E2E con cliente crudo contra el ircd (arranca y para el server)
+smoke-ircd:
+	@pkill -f "blood run -- ircd" 2>/dev/null || true
+	@blood run -- ircd & SRV=$$!; sleep 3; \
+	python3 scripts/smoke_ircd.py; RC=$$?; kill $$SRV 2>/dev/null; exit $$RC

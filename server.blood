@@ -1,0 +1,388 @@
+namespace ircv32
+
+// Estado y dispatch del ircd M2a — LÓGICA PURA, sin sockets: el handler de
+// red (ircd.blood) solo lee bytes, llama a dispatch() y escribe la respuesta.
+// M2a: sin estado compartido entre conexiones (limitación documentada:
+// nicks duplicados entre clientes y sin broadcast — ver BLOODLINE-016 M2b).
+
+pub const SERVER_NAME: str = "bloodline"
+pub const SERVER_VERSION: str = "0.1.0"
+
+pub struct Client {
+    pub id: u64
+    pub nick: str
+    pub user: str
+    pub realname: str
+    pub registered: bool
+    pub caps: CapState
+}
+
+pub fn client_new(id: u64) -> Client {
+    Client { id, nick: "", user: "", realname: "", registered: false, caps: caps_new() }
+}
+
+fn nr(code: str, target: str, text: str) -> str {
+    ":$SERVER_NAME $code $target :$text"
+}
+
+fn mask(cl: Client) -> str {
+    "${cl.nick}!${cl.user}@${SERVER_NAME}"
+}
+
+fn is_alpha(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+}
+
+fn is_digit(c: u8) -> bool {
+    c >= 48u8 && c <= 57u8
+}
+
+fn is_nick_special(c: u8) -> bool {
+    c == 91u8 || c == 92u8 || c == 93u8 || c == 94u8 || c == 95u8 || c == 96u8 || c == 123u8 || c == 124u8 || c == 125u8 || c == 45u8
+}
+
+// RFC 2812 §2.3.1:1-16 chars; primero letra o especial; resto alnum/especial.
+fn valid_nick(n: str) -> bool {
+    if n.len() == 0 || n.len() > 16 {
+        return false
+    }
+    let first: u8 = n.byte(0)
+    if !is_alpha(first) && !is_nick_special(first) {
+        return false
+    }
+    let i: u64 = 1
+    while i < n.len() {
+        let c: u8 = n.byte(i)
+        if !is_alpha(c) && !is_digit(c) && !is_nick_special(c) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn valid_channel(c: str) -> bool {
+    if c.len() < 2 || c.len() > 50 {
+        return false
+    }
+    let first: u8 = c.byte(0)
+    if first != 35u8 && first != 38u8 {
+        return false
+    }
+    let i: u64 = 1
+    while i < c.len() {
+        let b: u8 = c.byte(i)
+        if b == 32u8 || b == 7u8 || b == 44u8 || b == 10u8 || b == 13u8 {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn cap_on(cl: Client, name: str) -> bool {
+    caps_has(cl.caps, name)
+}
+
+// Secuencia de bienvenida (001-005 + MOTD) una vez NICK+USER+CAP-END.
+fn try_register(mut cl: Client) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    if cl.registered || cl.nick.len() == 0 || cl.user.len() == 0 {
+        return out
+    }
+    if cl.caps.negotiating && !cl.caps.ended {
+        return out
+    }
+    cl.registered = true
+    let m: str = mask(cl)
+    out.push(nr("001", cl.nick, "Welcome to the Bloodline IRC network $m"))
+    out.push(nr("002", cl.nick, "Your host is $SERVER_NAME, version $SERVER_VERSION"))
+    out.push(nr("003", cl.nick, "This server was written in Blood (ircv32)"))
+    out.push(":$SERVER_NAME 004 ${cl.nick} $SERVER_NAME $SERVER_VERSION o o")
+    out.push(":$SERVER_NAME 005 ${cl.nick} AUTHMSG=0 CHANTYPES=# PREFIX=(ov)@+ NETWORK=Bloodline CASEMAPPING=ascii MSGTAGS :are supported by this server")
+    out.push(nr("375", cl.nick, "- $SERVER_NAME Message of the day -"))
+    out.push(nr("372", cl.nick, "- $SERVER_NAME · ircd experimental escrito en Blood (protocolo IRCv3.2)"))
+    out.push(nr("376", cl.nick, "End of /MOTD command."))
+    out
+}
+
+// Procesa UN mensaje entrante de ESTA conexión. Devuelve el cliente
+// actualizado + las líneas a escribir de vuelta (M2a: solo al emisor).
+pub fn Client.dispatch(mut cl: Client, m: Msg) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let cmd: str = std.text.ascii_lower_str(m.command)
+
+    if cmd == "cap" {
+        let caps_out: Vec<str> = caps_handle(mut cl.caps, m.params)
+        let i: u64 = 0
+        while i < caps_out.len() {
+            out.push(caps_out[i].clone())
+            i += 1
+        }
+        let reg: Vec<str> = try_register(mut cl)
+        let j: u64 = 0
+        while j < reg.len() {
+            out.push(reg[j].clone())
+            j += 1
+        }
+        return out
+    }
+
+    if cmd == "ping" {
+        if m.params.len() > 0 {
+            out.push("PONG :${m.params[m.params.len() - 1]}")
+        } else {
+            out.push("PONG")
+        }
+        return out
+    }
+
+    if cmd == "pong" || cmd == "authenticate" {
+        return out
+    }
+
+    if cmd == "quit" {
+        out.push(":${mask(cl)} QUIT :${quit_reason(m)}")
+        return out
+    }
+
+    if cmd == "nick" {
+        if m.params.len() == 0 {
+            out.push(nr("431", cl.nick, "No nickname given"))
+            return out
+        }
+        let want: str = m.params[0]
+        if !valid_nick(want) {
+            out.push(nr("432", want, "Erroneous nickname"))
+            return out
+        }
+        if cl.nick.len() > 0 && cl.nick != want {
+            out.push(":${mask(cl)} NICK :$want")
+        }
+        cl.nick = want.clone()
+        let reg: Vec<str> = try_register(mut cl)
+        let j: u64 = 0
+        while j < reg.len() {
+            out.push(reg[j].clone())
+            j += 1
+        }
+        return out
+    }
+
+    if cmd == "user" {
+        if m.params.len() < 4 {
+            out.push(nr("461", cl.nick, "USER not enough parameters"))
+            return out
+        }
+        cl.user = m.params[0].clone()
+        cl.realname = m.params[3].clone()
+        let reg: Vec<str> = try_register(mut cl)
+        let j: u64 = 0
+        while j < reg.len() {
+            out.push(reg[j].clone())
+            j += 1
+        }
+        return out
+    }
+
+    // Todo lo demás exige registro (RFC 2812 §4.1.1).
+    if !cl.registered {
+        out.push(nr("451", cl.nick, "You have not registered"))
+        return out
+    }
+
+    if cmd == "join" {
+        if m.params.len() == 0 {
+            out.push(nr("461", cl.nick, "JOIN not enough parameters"))
+            return out
+        }
+        let chan: str = m.params[0]
+        if !valid_channel(chan) {
+            out.push(nr("403", chan, "No such channel"))
+            return out
+        }
+        out.push(":${mask(cl)} JOIN :$chan")
+        out.push(nr("331", chan, "No topic is set"))
+        out.push(":$SERVER_NAME 353 ${cl.nick} = $chan :${cl.nick}")
+        out.push(":$SERVER_NAME 366 $chan :End of /NAMES list.")
+        return out
+    }
+
+    if cmd == "privmsg" || cmd == "notice" {
+        if m.params.len() < 2 {
+            if cmd == "privmsg" {
+                out.push(nr("411", cl.nick, "No recipient given"))
+            }
+            return out
+        }
+        let target: str = m.params[0]
+        let text: str = m.params[m.params.len() - 1]
+        if target.starts_with("#") || target.starts_with("&") {
+            // M2a sin broadcast: solo echo-message si el cap está activo.
+            if cmd == "privmsg" && cap_on(cl, "echo-message") {
+                out.push(":${mask(cl)} PRIVMSG $target :$text")
+            }
+            return out
+        }
+        if target == cl.nick {
+            // Auto-PM: siempre eco (útil para probar con un solo cliente).
+            out.push(":${mask(cl)} $cmd $target :$text")
+            return out
+        }
+        if cmd == "privmsg" {
+            out.push(nr("401", target, "No such nick/channel"))
+        }
+        return out
+    }
+
+    if cmd == "whois" {
+        if m.params.len() == 0 {
+            out.push(nr("431", cl.nick, "No nickname given"))
+            return out
+        }
+        let want: str = m.params[m.params.len() - 1]
+        if want != cl.nick {
+            out.push(nr("401", want, "No such nick/channel"))
+            return out
+        }
+        out.push(":$SERVER_NAME 311 ${cl.nick} $want ${cl.user} * :${cl.realname}")
+        out.push(":$SERVER_NAME 313 $want :is a server operator")
+        out.push(":$SERVER_NAME 317 $want 0 :seconds idle, signon time")
+        out.push(":$SERVER_NAME 318 $want :End of /WHOIS list.")
+        return out
+    }
+
+    if cmd == "motd" {
+        out.push(nr("375", cl.nick, "- $SERVER_NAME Message of the day -"))
+        out.push(nr("372", cl.nick, "- $SERVER_NAME · ircd experimental escrito en Blood (protocolo IRCv3.2)"))
+        out.push(nr("376", cl.nick, "End of /MOTD command."))
+        return out
+    }
+
+    if cmd == "list" {
+        out.push(":$SERVER_NAME 321 ${cl.nick} Channel :Users  Name")
+        out.push(":$SERVER_NAME 322 ${cl.nick} #bloodline 1 :Bloodline test channel")
+        out.push(":$SERVER_NAME 323 ${cl.nick} :End of /LIST command.")
+        return out
+    }
+
+    if cmd == "topic" {
+        if m.params.len() > 0 {
+            out.push(nr("331", m.params[0], "No topic is set"))
+        }
+        return out
+    }
+
+    out.push(nr("421", cl.nick, "${m.command} Unknown command"))
+    out
+}
+
+fn quit_reason(m: Msg) -> str {
+    if m.params.len() > 0 {
+        m.params[m.params.len() - 1].clone()
+    } else {
+        "Client quit"
+    }
+}
+
+// ── Tests (state machine sin sockets) ────────────────────────────────────
+
+priv fn Client.feed(mut cl: Client, raw: str) -> Vec<str> fails { ParseError } {
+    let m: Msg = parse(raw)?
+    cl.dispatch(m)
+}
+
+test "ircd: registro completo con CAP produce 001" {
+    let cl: Client = client_new(1)
+    let o1: Vec<str> = cl.feed("CAP LS302")?
+    assert o1.len() == 1
+    assert o1[0].starts_with("CAP * LS")
+    let o2: Vec<str> = cl.feed("NICK ada")?
+    assert o2.len() == 0
+    let o3: Vec<str> = cl.feed("USER ada 0 * :Ada Lovelace")?
+    // sigue en negociación: CAP END pendiente → aún sin 001
+    assert o3.len() == 0
+    assert !cl.registered
+    let o4: Vec<str> = cl.feed("CAP END")?
+    assert cl.registered
+    assert o4.len() == 8
+    assert o4[0].contains("001")
+}
+
+test "ircd: sin CAP, NICK+USER registran directo" {
+    let cl: Client = client_new(1)
+    let o1: Vec<str> = cl.feed("NICK bob")?
+    assert o1.len() == 0
+    let o2: Vec<str> = cl.feed("USER bob 0 * :Bob")?
+    assert cl.registered
+    assert o2.len() == 8
+    assert o2[0].contains("001")
+}
+
+test "ircd: PING responde PONG antes del registro" {
+    let cl: Client = client_new(1)
+    let o1: Vec<str> = cl.feed("PING :lag")?
+    assert o1.len() == 1
+    assert o1[0] == "PONG :lag"
+    assert !cl.registered
+}
+
+test "ircd: comando prematuro → 451" {
+    let cl: Client = client_new(1)
+    let o1: Vec<str> = cl.feed("PRIVMSG #x :hola")?
+    assert o1.len() == 1
+    assert o1[0].contains("451")
+}
+
+test "ircd: nicks inválidos → 432, sin params → 431" {
+    let cl: Client = client_new(1)
+    let o1: Vec<str> = cl.feed("NICK 9bad")?
+    assert o1[0].contains("432")
+    let o2: Vec<str> = cl.feed("NICK")?
+    assert o2[0].contains("431")
+}
+
+test "ircd: echo-message solo con cap activo" {
+    let cl: Client = client_new(1)
+    let _ = cl.feed("NICK ada")?
+    let _ = cl.feed("USER ada 0 * :Ada")?
+    assert cl.registered
+    // sin cap echo-message → sin salida
+    let o3: Vec<str> = cl.feed("PRIVMSG #bloodline :hola")?
+    assert o3.len() == 0
+    // activo el cap → eco
+    let _ = cl.feed("CAP REQ :echo-message")?
+    let o5: Vec<str> = cl.feed("PRIVMSG #bloodline :hola")?
+    assert o5.len() == 1
+    assert o5[0].contains("PRIVMSG #bloodline :hola")
+}
+
+test "ircd: JOIN produce JOIN+331+353+366" {
+    let cl: Client = client_new(1)
+    let _ = cl.feed("NICK ada")?
+    let _ = cl.feed("USER ada 0 * :Ada")?
+    let o3: Vec<str> = cl.feed("JOIN #bloodline")?
+    assert o3.len() == 4
+    assert o3[0].contains("JOIN")
+    assert o3[1].contains("331")
+    assert o3[2].contains("353")
+    assert o3[3].contains("366")
+}
+
+test "ircd: PRIVMSG a nick desconocido → 401" {
+    let cl: Client = client_new(1)
+    let _ = cl.feed("NICK ada")?
+    let _ = cl.feed("USER ada 0 * :Ada")?
+    let o3: Vec<str> = cl.feed("PRIVMSG ghost :hola")?
+    assert o3.len() == 1
+    assert o3[0].contains("401")
+}
+
+test "ircd: unknown command post-reg → 421" {
+    let cl: Client = client_new(1)
+    let _ = cl.feed("NICK ada")?
+    let _ = cl.feed("USER ada 0 * :Ada")?
+    let o3: Vec<str> = cl.feed("FROBNICATE x")?
+    assert o3.len() == 1
+    assert o3[0].contains("421")
+}

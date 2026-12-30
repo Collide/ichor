@@ -2,4 +2,5 @@ Package {
     name: "ircv32"
     version: "0.1.0"
     entry: "ircv32.main"
+    ffi: Ffi {}
 }

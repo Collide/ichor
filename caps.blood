@@ -1,0 +1,151 @@
+namespace ircv32
+
+// IRCv3.2 CAP negotiation (BLOODLINE-007) — máquina de estados PURA:
+// sin red, sin reloj → 100% testeable con unit tests.
+// Flujo: CAP LS → (NICK/USER en paralelo) → CAP REQ → CAP END → registro.
+
+pub struct CapState {
+    pub enabled: Vec<str>
+    pub negotiating: bool
+    pub ended: bool
+}
+
+// Caps que este ircd sabe honrar (M2a). Nada de sasl/batch/labeled-response
+// hasta implementarlos: anunciar lo que no se cumple es mentira de protocolo.
+pub fn caps_supported() -> Vec<str> {
+    let v: Vec<str> = Vec.new()
+    v.push("multi-prefix")
+    v.push("echo-message")
+    v.push("message-tags")
+    v.push("server-time")
+    v
+}
+
+pub fn caps_new() -> CapState {
+    CapState { enabled: Vec.new(), negotiating: false, ended: false }
+}
+
+fn cap_known(name: str) -> bool {
+    let sup: Vec<str> = caps_supported()
+    let i: u64 = 0
+    while i < sup.len() {
+        if sup[i] == name {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn caps_has(st: CapState, name: str) -> bool {
+    let i: u64 = 0
+    while i < st.enabled.len() {
+        if st.enabled[i] == name {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+// Procesa un comando CAP completo (params = parámetros IRC, params[0] =
+// subcomando). Devuelve las líneas a emitir, ya formateadas.
+pub fn caps_handle(mut st: CapState, params: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    if params.len() == 0 {
+        return out
+    }
+    let sub: str = std.text.ascii_lower_str(params[0])
+    if sub.starts_with("ls") {
+        // "LS", "LS302", "LS301" — todos negocian lista.
+        st.negotiating = true
+        let sup: Vec<str> = caps_supported()
+        out.push("CAP * LS :${std.text.join(sup, " ")}")
+    } else if sub == "req" {
+        if params.len() < 2 {
+            out.push("CAP * NAK :")
+            return out
+        }
+        let want: Vec<str> = params[1].split(" ")
+        let ack: Vec<str> = Vec.new()
+        let nak: Vec<str> = Vec.new()
+        let i: u64 = 0
+        while i < want.len() {
+            if want[i].len() > 0 {
+                if cap_known(want[i]) {
+                    ack.push(want[i].clone())
+                } else {
+                    nak.push(want[i].clone())
+                }
+            }
+            i += 1
+        }
+        if ack.len() > 0 {
+            let idx: u64 = 0
+            while idx < ack.len() {
+                let _ = caps_add(mut st, ack[idx])
+                idx += 1
+            }
+            out.push("CAP * ACK :${std.text.join(ack, " ")}")
+        }
+        if nak.len() > 0 {
+            out.push("CAP * NAK :${std.text.join(nak, " ")}")
+        }
+    } else if sub == "end" {
+        st.negotiating = false
+        st.ended = true
+    }
+    out
+}
+
+// Habilita un cap si es soportado y aún no estaba. Devuelve si quedó activo.
+fn caps_add(mut st: CapState, name: str) -> bool {
+    if !cap_known(name) {
+        return false
+    }
+    if caps_has(st, name) {
+        return false
+    }
+    st.enabled.push(name.clone())
+    true
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────
+
+test "caps: LS lista los soportados" {
+    let st: CapState = caps_new()
+    let out: Vec<str> = caps_handle(mut st, ["LS"])
+    assert out.len() == 1
+    assert out[0].contains("echo-message")
+    assert out[0].contains("message-tags")
+    assert st.negotiating
+    assert !st.ended
+}
+
+test "caps: REQ acepta soportados y rechaza los demás" {
+    let st: CapState = caps_new()
+    let out: Vec<str> = caps_handle(mut st, ["REQ", "echo-message sasl server-time"])
+    assert out.len() == 2
+    assert out[0].starts_with("CAP * ACK :")
+    assert out[0].contains("echo-message")
+    assert out[1].starts_with("CAP * NAK :")
+    assert out[1].contains("sasl")
+    assert caps_has(st, "echo-message")
+    assert !caps_has(st, "sasl")
+}
+
+test "caps: END cierra la negociación" {
+    let st: CapState = caps_new()
+    let _ = caps_handle(mut st, ["LS"])
+    let out: Vec<str> = caps_handle(mut st, ["END"])
+    assert out.len() == 0
+    assert st.ended
+    assert !st.negotiating
+}
+
+test "caps: REQ sin lista es NAK limpio" {
+    let st: CapState = caps_new()
+    let out: Vec<str> = caps_handle(mut st, ["REQ"])
+    assert out.len() == 1
+    assert out[0] == "CAP * NAK :"
+}

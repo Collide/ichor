@@ -1,0 +1,116 @@
+namespace ircv32
+
+// Capa de red del ircd M2a (BLOODLINE-002): una task por conexión, fd
+// no-bloqueante + polling corto en EAGAIN. Sin estado compartido entre
+// conexiones → sin broadcast entre clientes aún (BLOODLINE-016 = M2b con
+// Shared<Mutex<Server>>). Puerto = registro L0KL `bloodline-ircd` (34122).
+
+pub const PORT: u16 = 34122
+const MAX_LINE: u64 = 8192
+
+fn find_nl(b: Vec<u8>) -> Option<u64> {
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == 10u8 {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+fn send_line(fd: std.os.Fd, text: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let out: Vec<u8> = std.bytes.of_str(text)
+    out.push(13u8)
+    out.push(10u8)
+    std.os.send_all(fd, out.view_of())?
+}
+
+fn send_all_lines(fd: std.os.Fd, lines: Vec<str>) needs { std.os.Libc } fails { std.os.Errno } {
+    let i: u64 = 0
+    while i < lines.len() {
+        send_line(fd, lines[i])?
+        i += 1
+    }
+}
+
+// Loop de vida de UNA conexión: leer → partir líneas → dispatch → escribir.
+fn serve_conn(move cfd: std.os.Fd, id: u64) needs { std.tasks.Tasks, std.os.Libc, std.sys.Stdio } fails { std.os.Errno } {
+    defer std.os.close_quiet(move cfd)
+    let chunk: Vec<u8> = Vec.filled(4096, 0u8)
+    let buf: Vec<u8> = Vec.new()
+    let cl: Client = client_new(id)
+    std.sys.Stdio.eprintln("conn #$id abierta")
+    loop {
+        let r: Result<u64, std.os.Errno> = try { cfd.read(mut chunk)? }
+        if r.is_ok() {
+            let .Some(n) = r.ok() else { break }
+            if n == 0 {
+                break
+            }
+            buf.append_copy(chunk.slice(0, n))
+        } else {
+            let .Some(e) = r.err() else { break }
+            if e.code == std.os.EAGAIN {
+                std.tasks.sleep(std.time.millis(2)) ?? ()
+            } else {
+                break
+            }
+        }
+        if buf.len() > MAX_LINE {
+            buf.clear()
+        }
+        // Procesar todas las líneas completas acumuladas.
+        loop {
+            let nl: Option<u64> = find_nl(buf)
+            if nl is .None {
+                break
+            }
+            let pos: u64 = nl ?? 0
+            let line_v: Vec<u8> = buf.slice(0, pos)
+            let rest: Vec<u8> = buf.slice(pos + 1, buf.len())
+            buf = rest
+            let line: Option<str> = as_str(line_v)
+            if line is .Some(s) {
+                let pm: Option<Msg> = try {
+                    let m: Msg = parse(s)?
+                    .Some(m)
+                } catch {
+                    ParseError.Empty => .None
+                    ParseError.NoCommand => .None
+                    ParseError.BadPrefix => .None
+                    ParseError.BadCommand => .None
+                    ParseError.BadTag => .None
+                    ParseError.TooManyParams => .None
+                    ParseError.RawEol => .None
+                }
+                if pm is .Some(m) {
+                    let outs: Vec<str> = cl.dispatch(m)
+                    send_all_lines(cfd, outs)?
+                    if std.text.ascii_lower_str(m.command) == "quit" {
+                        std.sys.Stdio.eprintln("conn #$id: quit")
+                        return
+                    }
+                }
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("conn #$id cerrada")
+}
+
+// Acepta conexiones para siempre. M2a = SECUENCIAL (un cliente a la vez):
+// `fork` no puede capturar fds lineales (worker_violation) y resolverlo
+// requiere el diseño de M2b (poll loop con Fd en slots lineales, o
+// transferencia por Channel) — BLOODLINE-016.
+pub fn run_ircd() needs { std.tasks.Tasks, std.os.Libc, std.sys.Stdio } fails { std.os.Errno } {
+    let listener: std.os.Fd = std.os.tcp_listen(0, PORT, 32)?
+    defer std.os.close_quiet(move listener)
+    std.sys.Stdio.eprintln("bloodline-ircd escuchando en 0.0.0.0:$PORT · IRCv3.2 experimental (Blood)")
+    let next_id: u64 = 1
+    loop {
+        let cfd: std.os.Fd = std.os.accept_nonblocking(listener)?
+        let id: u64 = next_id
+        next_id += 1
+        serve_conn(move cfd, id)?
+    }
+}

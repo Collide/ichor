@@ -29,7 +29,9 @@ if [ -d "$CORPUS" ]; then
     corpus_out="$(blood run -- "$CORPUS" 2>&1 | tail -1 | tr -d '\n' || echo error)"
 fi
 
-line="$(printf '{"ts":"%s","seeds":%s,"check":"%s","lint_findings":"%s","test":"%s","corpus":"%s"}' \
-    "$ts" "$SEEDS" "$check" "$lint_findings" "$test_summary" "$corpus_out")"
+micro="$(blood bench 2>&1 | awk '/ircv32\.bench/{printf "%s=%s ", $1, $2}' | tr -d '\n')"
+
+line="$(printf '{"ts":"%s","seeds":%s,"check":"%s","lint_findings":"%s","test":"%s","corpus":"%s","micro":"%s"}' \
+    "$ts" "$SEEDS" "$check" "$lint_findings" "$test_summary" "$corpus_out" "$micro")"
 echo "$line" >> "$LEDGER"
 echo "$line"

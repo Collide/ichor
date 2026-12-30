@@ -16,9 +16,13 @@ fuzz:
 corpus:
 	blood run -- $(CORPUS)
 
-## bench: gates + fuzz + corpus + fila JSONL en benchmarks/ledger.jsonl
+## bench: gates + fuzz + corpus + micro (ns/op) + fila JSONL en benchmarks/ledger.jsonl
 bench:
 	bash scripts/bench.sh $(SEEDS)
+
+## micro: costo por mensaje en ns/op (parse/format/roundtrip, BL-B6)
+micro:
+	blood bench
 
 ## demo: ejemplo funcional del README (blood.so)
 demo:

@@ -7,3 +7,6 @@
 *.o
 *.obj
 /bloodline
+
+# Config local de L0KL (registry de servicios/puertos)
+l0kl.json

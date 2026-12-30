@@ -10,9 +10,10 @@ plus a minimal native IRC server, written in 100% Blood — no C, no external
 IRC code. Property-tested, benchmarked, and run by an automated daily
 benchmark loop.
 
-> **Status:** experimental (M2a). Blood is pre-alpha and `std.crypto`/TLS is
-> unaudited — this server speaks **plain TCP**; terminate TLS in front of it
-> (nginx/stream). Honest limitations in [Roadmap](#roadmap).
+> **Status:** 0.1.0 (M2b — functional network). Blood is pre-alpha and
+> `std.crypto`/TLS is unaudited — this server speaks **plain TCP**; terminate
+> TLS in front of it (nginx/stream). Honest limitations in
+> [Roadmap](#roadmap).
 
 ## Quick start
 
@@ -20,52 +21,29 @@ benchmark loop.
 curl -fsSL https://blood-lang.org/install.sh | sh
 export PATH="$HOME/.blood/bin:$PATH"
 
-git clone <this-repo> && cd <this-repo>
+git clone https://github.com/Collide/ichor.git && cd ichor
 make gates        # check + test + lint — full suite in <2 s
 make demo         # parse → canonical roundtrip example
 make smoke-ircd   # E2E: boots the server, drives a raw client, asserts every reply
 make lab-up       # server + web client up → http://127.0.0.1:34242
+make health       # one-shot snapshot: gates + coverage + ledger + binary size
 ```
 
-Connect any IRC client to `127.0.0.1:34122` (no TLS) — it speaks real IRC:
-registration, CAP negotiation, JOIN, PRIVMSG, WHOIS.
+Connect any IRC client to `127.0.0.1:34122` (no TLS) — it speaks real IRC.
 
-## It works — real transcript (excerpt of `make smoke-ircd`)
+## Standards
 
-```
->> CAP LS302
-<< CAP * LS :multi-prefix echo-message message-tags server-time
->> NICK ada
->> USER ada 0 * :Ada Lovelace
->> CAP END
-<< :bloodline 001 ada :Welcome to the Ichor IRC network ada!ada@bloodline
-<< :bloodline 005 ada NETWORK=Ichor ... :are supported by this server
->> JOIN #ichor
-<< :ada!ada@bloodline JOIN :#ichor
-<< :bloodline 353 ada = #ichor :ada
-<< :bloodline 366 #ichor :End of /NAMES list.
->> CAP REQ :echo-message
-<< CAP * ACK :echo-message
->> PRIVMSG #ichor :hola con eco
-<< :ada!ada@bloodline PRIVMSG #ichor :hola con eco
-```
-
-## Numbers (median, this machine — full data in `benchmarks/ledger.jsonl`)
-
-| Operation | Time |
+| Spec | What we implement |
 |---|---|
-| parse a full IRCv3.2 message (tags + prefix + params) | **~500 ns** |
-| serialize back to the wire | **~100 ns** |
-| reject hostile input (raw CR/LF in content) | **~30 ns** |
-| full parse + format roundtrip | **~1 µs** |
+| **RFC 1459 / RFC 2812** | strict message parser (prefix, command, up to 15 params, trailing colons), canonical serialization with byte-exact roundtrip, the standard numerics for registration, errors, `WHO`/`WHOIS`/`NAMES`/`LIST`/`MODE` |
+| **IRCv3.2 `capability-negotiation`** | `CAP LS 302`, whole-set `REQ` → ACK/NAK, `END`; only advertised caps are really implemented |
+| **IRCv3.2 `message-tags`** | tags with `\s \: \r \n \\` escaping; raw CR/LF in content is rejected (RFC 2812) |
+| **IRCv3.2 `server-time`**, **`echo-message`**, **`multi-prefix`** | advertised and enforced |
+| **ISUPPORT (draft-brocklesby)** | `CHANTYPES`, `CHANMODES`, `PREFIX`, `STATUSMSG`, `MODES`, `NICKLEN`, `NETWORK`, `CASEMAPPING` — **always with values** (valueless tokens crash irc-framework) |
+| **Deliberately not advertised** | SASL, TLS, `MONITOR`, `WHOWAS`, `TIME`, `k`/`l` modes — see [`IRCV3-COMPAT.md`](IRCV3-COMPAT.md) §3 |
 
-- **Corpus gate:** the 238-input libFuzzer corpus of **UnrealIRCd** (the
-  hostile inputs used to hunt CVEs in C ircds) runs clean against our parser:
-  `238 lines · 0 traps` (`make corpus`).
-- **Property testing found a bug crash-fuzzing cannot see:** a framing
-  non-idempotence (raw `\r` inside a parameter) — found by the automated
-  04:15 benchmark run in <1 s of CPU, fixed with a strict `RawEol` reject
-  (RFC 2812). Story: [`benchmarks/POC-RAWEOL.md`](benchmarks/POC-RAWEOL.md).
+We only claim what we test: [`PROTOCOL-COVERAGE.md`](PROTOCOL-COVERAGE.md)
+maps every implemented command to its test.
 
 ## What's implemented (M2b — functional network)
 
@@ -104,6 +82,14 @@ registration, CAP negotiation, JOIN, PRIVMSG, WHOIS.
 Why those numbers matter: the binary is small enough to ship to a mesh node,
 the build is fast enough to iterate on a laptop, and the reject path is
 measured because hostile input is what breaks C ircds.
+
+- **Corpus gate:** the 238-input libFuzzer corpus of **UnrealIRCd** (the
+  hostile inputs used to hunt CVEs in C ircds) runs clean against our parser:
+  `238 lines · 0 traps` (`make corpus`).
+- **Property testing found a bug crash-fuzzing cannot see:** a framing
+  non-idempotence (raw `\r` inside a parameter) — found by the automated
+  benchmark run in <1 s of CPU, fixed with a strict `RawEol` reject
+  (RFC 2812). Story: [`benchmarks/POC-RAWEOL.md`](benchmarks/POC-RAWEOL.md).
 
 ## What clients need vs what we promise
 

@@ -6,17 +6,16 @@ each coming version is for, and where the project is heading.
 
 ## Version plan
 
-### v0.1.1 — public polish
+### v0.1.1 — public polish ✅ (released 2027-01-01)
 
-- **Language visibility**: teach GitHub Linguist about Blood, so the
-  repository page shows the real language of the project instead of
-  Python (interim `.gitattributes` plus an upstream Linguist PR).
+Shipped: releases carry **binaries with SHA-256 checksums**, a **clear
+beta disclaimer** and pre-release labelling, a maintained
+[changelog](CHANGELOG.md), this roadmap, and the full rename of every
+forward-facing surface to **Ichor**.
+
+### v0.1.2 — next
+
 - **README restructure** around a verifiable "it works" section.
-- **Releases ship binaries with SHA-256 checksums** and a one-line
-  installer.
-- **Clear beta disclaimer** and pre-release labelling everywhere.
-- **Changelog discipline**: fancy, honest, and free of internal
-  references.
 - **Port validation** against UnrealIRCd's own test suites before any
   federation work.
 - **Smart URL handling** so clone/install instructions work on both the

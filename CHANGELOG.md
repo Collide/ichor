@@ -4,6 +4,35 @@ Notable changes to **Ichor** — the first IRCv3.2 implementation in Blood.
 Dates are UTC; the project is `0.x`, so the protocol surface may still move.
 Only user-visible changes are listed here.
 
+## [0.1.1] — 2027-01-01
+
+Naming, polish and repository hygiene after the first public day.
+**This is a beta pre-release**: not security-audited, plain TCP, provided
+as-is under [LICENSE](LICENSE).
+
+### Changed
+
+- **The project is Ichor everywhere**: service and unit names, benchmark
+  fixtures and docs now use `ichor` (systemd units `ichor-ircd` and
+  `thelounge-ichor`); the old provisional name is retired from all
+  forward-facing surfaces.
+- **README**: self-hosted origin first, the GitHub mirror as a labelled
+  alternative, plus a pointer to the new [Roadmap](ROADMAP.md).
+- Status block labels every `0.x` build as **beta / pre-release** with an
+  explicit warning (not audited, plain TCP, do not expose directly).
+
+### Fixed
+
+- Defects that only showed up in a public checkout (path assumptions in
+  scripts).
+- `install.sh` no longer advertises deployment targets it does not ship.
+
+### Added
+
+- [Roadmap](ROADMAP.md) — the version plan and the path from S2S
+  integration to an independent mesh.
+- The development backlog is no longer part of the public tree.
+
 ## [0.1.0] — 2026-12-30
 
 First public day: from scaffold to a functional multi-client IRC network.

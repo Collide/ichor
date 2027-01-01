@@ -1,6 +1,10 @@
 # Ichor — IRC, reborn in Blood.
 
-> **Status: 0.1.0 pre-release (M2b — functional network).**
+> **Status: 0.1.1 beta (pre-release — functional network).**
+> **Warning:** not security-audited, speaks plain TCP — do not expose it
+> directly to the internet (terminate TLS in front of it). Provided
+> as-is under [LICENSE](LICENSE) (MIT + NOTICE). See the
+> [Roadmap](ROADMAP.md) for what comes next.
 > **What is ready:** a functional multi-client network with real channel
 > state, **107 green tests**, an adversarial corpus gate (238 inputs → 0
 > traps) and published benchmark numbers — see [Numbers](#numbers-measured-2026-12-30)

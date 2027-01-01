@@ -16,3 +16,6 @@ audit06.yaml
 benchmarks/REPORT-*.md
 *.log
 *.bak*
+
+# development backlog - local only, never published (kept out of the public mirror)
+/TODO.md

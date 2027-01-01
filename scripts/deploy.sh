@@ -119,15 +119,15 @@ install_unit() {
         echo "unit: $name unchanged"
     fi
 }
-install_unit bloodline-ircd.service deploy/systemd/bloodline-ircd.service
-install_unit thelounge-bloodline.service deploy/systemd/thelounge-bloodline.service
+install_unit ichor-ircd.service deploy/systemd/ichor-ircd.service
+install_unit thelounge-ichor.service deploy/systemd/thelounge-ichor.service
 
 # 3. theLounge config — same rule (repo = source of truth); skip if absent
 if [ ! -f deploy/thelounge/config.js ]; then
     echo "lounge: config skipped (no deploy/thelounge/config.js in this checkout)"
-elif ! cmp -s deploy/thelounge/config.js "$HOME/.thelounge-bloodline/config.js" 2>/dev/null; then
-    mkdir -p "$HOME/.thelounge-bloodline"
-    cp deploy/thelounge/config.js "$HOME/.thelounge-bloodline/config.js"
+elif ! cmp -s deploy/thelounge/config.js "$HOME/.thelounge-ichor/config.js" 2>/dev/null; then
+    mkdir -p "$HOME/.thelounge-ichor"
+    cp deploy/thelounge/config.js "$HOME/.thelounge-ichor/config.js"
     changed=1
     echo "lounge: config updated"
 else
@@ -136,20 +136,20 @@ fi
 
 # 4. Apply — daemon-reload always (cheap); restart only if changed
 systemctl --user daemon-reload
-systemctl --user enable bloodline-ircd.service thelounge-bloodline.service >/dev/null 2>&1
+systemctl --user enable ichor-ircd.service thelounge-ichor.service >/dev/null 2>&1
 if [ "$changed" -eq 1 ]; then
-    systemctl --user restart bloodline-ircd.service thelounge-bloodline.service
+    systemctl --user restart ichor-ircd.service thelounge-ichor.service
     echo "services: restart applied (changes detected)"
 else
-    systemctl --user start bloodline-ircd.service thelounge-bloodline.service 2>/dev/null || true
+    systemctl --user start ichor-ircd.service thelounge-ichor.service 2>/dev/null || true
     echo "services: no changes (ensure-up only)"
 fi
 sleep 3
 
 # 5. Health checks — always, even if nothing changed
 fail=0
-if ! systemctl --user is-active --quiet bloodline-ircd; then
-    echo "FAIL: bloodline-ircd is not active" >&2; fail=1
+if ! systemctl --user is-active --quiet ichor-ircd; then
+    echo "FAIL: ichor-ircd is not active" >&2; fail=1
 fi
 if ! python3 - <<'PY'
 import socket, sys

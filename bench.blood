@@ -8,13 +8,13 @@ namespace ircv32
 fn demo_msg() -> Msg {
     let tags: Vec<Tag> = Vec.new()
     let params: Vec<str> = Vec.new()
-    params.push("#bloodline")
+    params.push("#ichor")
     params.push("first IRCv3.2 message in Blood")
     Msg { tags, prefix: .Some("ada!ada@blood-lang.org"), command: "PRIVMSG", params }
 }
 
 pub fn bench_parse(mut b: std.perf.Bencher) -> u64 {
-    let line: str = "@time=2026-12-30T04:00:00.000Z :ada!ada@blood-lang.org PRIVMSG #bloodline :first IRCv3.2 message in Blood"
+    let line: str = "@time=2026-12-30T04:00:00.000Z :ada!ada@blood-lang.org PRIVMSG #ichor :first IRCv3.2 message in Blood"
     let ok: u64 = 0
     while b.step() {
         let r: Result<Msg, ParseError> = try { parse(line)? }
@@ -51,7 +51,7 @@ pub fn bench_format(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_roundtrip(mut b: std.perf.Bencher) -> u64 {
     // The full invariant: parse + format per message (what the M2
     // framer does on every network line).
-    let line: str = "@time=2026-12-30T04:00:00.000Z :ada!ada@blood-lang.org PRIVMSG #bloodline :first IRCv3.2 message in Blood"
+    let line: str = "@time=2026-12-30T04:00:00.000Z :ada!ada@blood-lang.org PRIVMSG #ichor :first IRCv3.2 message in Blood"
     let bytes: u64 = 0
     while b.step() {
         let r: Result<Msg, ParseError> = try { parse(line)? }

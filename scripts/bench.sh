@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bench.sh — bloodline benchmark runner (objective criterion, JSONL ledger,
+# bench.sh — ichor benchmark runner (objective criterion, JSONL ledger,
 # "a benchmark never fails" (high latency is data; the only failure is
 # not getting an answer).
 # Usage: bash scripts/bench.sh [SEEDS]   (default 512)

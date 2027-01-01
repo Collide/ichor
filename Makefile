@@ -1,4 +1,4 @@
-# bloodline — operational targets (kept in sync with the service registry)
+# ichor — operational targets (kept in sync with the service registry)
 export PATH := $(HOME)/.blood/bin:$(PATH)
 
 SEEDS ?= 512
@@ -36,7 +36,7 @@ corpus:
 bench:
 	bash scripts/bench.sh $(SEEDS)
 
-## ircd: start the experimental ircd (port bloodline-ircd = 34122)
+## ircd: start the experimental ircd (port ichor-ircd = 34122)
 ircd:
 	blood run -- ircd
 
@@ -50,29 +50,29 @@ demo:
 
 ## smoke-ircd: E2E with a raw client against the ircd (starts and stops the server)
 smoke-ircd:
-	@systemctl --user restart bloodline-ircd
+	@systemctl --user restart ichor-ircd
 	@sleep 3
 	@python3 scripts/smoke_ircd.py
 
-## lounge-up: test theLounge instance (bloodline-lounge, :34242)
+## lounge-up: test theLounge instance (ichor-lounge, :34242)
 lounge-up:
-	systemctl --user start thelounge-bloodline
+	systemctl --user start thelounge-ichor
 
 ## lounge-down: stop the test instance
 lounge-down:
-	systemctl --user stop thelounge-bloodline
+	systemctl --user stop thelounge-ichor
 
 ## lounge-status: status of the test instance
 lounge-status:
-	systemctl --user is-active thelounge-bloodline
+	systemctl --user is-active thelounge-ichor
 
-## ircd-bg: start the ircd in background (log /tmp/bloodline-ircd.log)
+## ircd-bg: start the ircd in background (log /tmp/ichor-ircd.log)
 ircd-bg:
-	systemctl --user start bloodline-ircd
+	systemctl --user start ichor-ircd
 
 ## ircd-down: stop the background ircd
 ircd-down:
-	systemctl --user stop bloodline-ircd
+	systemctl --user stop ichor-ircd
 
 ## lab-up: ircd + theLounge up, ready for manual testing (http://127.0.0.1:34242)
 lab-up: ircd-bg lounge-up

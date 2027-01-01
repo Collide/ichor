@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke E2E for the bloodline-ircd: raw IRC client against 127.0.0.1:34122."""
+"""Smoke E2E for the ichor-ircd: raw IRC client against 127.0.0.1:34122."""
 import socket, time, sys
 
 PORT = 34122
